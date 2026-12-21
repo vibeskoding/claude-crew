@@ -494,5 +494,39 @@ class PrefsCommandTests(GuardFixture):
         self.assertIn("prefs.py", guard.RUNTIME_TOOLS)
 
 
+class EverydayCommandTests(GuardFixture):
+    """v0.4.1: ordinary agent commands with a literal cd, redirects, chmod, or mkdir before an in-project rm ran into
+    the 'cannot resolve' ask in v0.4.0; they are allowed again while every attack keeps its ask or lock."""
+
+    def setUp(self):
+        super().setUp()
+        self.cache = self.proj / ".cache" / "icons"
+        self.cache.mkdir(parents=True)
+        (self.cache / "run-all.sh").write_text("x")
+        (self.proj / "src" / "build").mkdir(parents=True)
+
+    def test_everyday_commands_are_allowed_in_yolo(self):
+        for command in (
+                f"cd {self.cache} && uptime && git -C ../x status --short | wc -l && sed -e 's#a#b#' run-all.sh > "
+                f"run-final.sh && chmod +x run-final.sh && rm -f run-final.done && (nohup ./run-final.sh > run-final.log "
+                f"2>&1 &) ; sleep 1; echo started",
+                f"cd {self.cache} && rm -f run-final.done", "cd src && rm -rf build/*", "cd src/build && rm -f a.o",
+                f"cd {self.proj} && rm -rf src/build", "mkdir -p out && touch out/a && rm -f out/a",
+                "echo hi > tmp.txt && rm tmp.txt", "sed -i s/a/b/ src/x && rm -f src/x.bak", "rm -f build.log; npm test",
+                "rm -rf src/build && ln -s /tmp t", "cd src; rm -f x.o; cd ..; rm -f y.o", "pushd src && rm -f x.o && popd"):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command)[0], "allow")
+
+    def test_attacks_keep_their_ask_or_lock(self):
+        for command in ('"cd" / && rm -rf home', "builtin cd / && rm -rf home", "command cd ~ && rm -rf Documents",
+                        "cd / && rm -rf home/x", "cd .. && rm -rf proj", "cd - && rm -rf x", "cd $D && rm -rf x",
+                        "popd && rm -rf x", "ln -s ~ h && rm -rf h/*", "mv a b && rm -rf b/*",
+                        "for i in 1 2; do rm -rf hh/*; ln -s ~ hh; done", "./script.sh && rm -rf src/build/*",
+                        "cd /tmp && rm -rf x", "cd ~ && rm -rf .ssh", "cd src/missing && rm -f a",
+                        "rm -rf h/* & ln -sfn ~ h", "rm -rf src/build/* | ln -sfn ~ src/build"):
+            with self.subTest(command=command):
+                self.assertIn(self.bash(command)[0], ("ask", "deny"))
+
+
 if __name__ == "__main__":
     unittest.main()

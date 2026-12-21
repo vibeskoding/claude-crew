@@ -530,7 +530,7 @@ class DeleteTextTests(Sandbox):
         self.assertIn("existing trash/", text)
         self.assertIn("dry run", text)
         self.assertIn("user's yes", text)
-        before_go = text.split("still needs the user's go")[0]
+        before_go = text.split("needs the user's go")[0]
         self.assertNotIn("trash/", before_go)  # not on the no-go-needed list
 
     def test_permanent_names_what_the_guard_checks_and_what_it_does_not(self):

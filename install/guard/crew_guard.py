@@ -915,9 +915,21 @@ _CMD_CHANGES_DIR = False  # the command being classified changes directory: rela
 _LOCKED_FILES = []  # set while classifying: claude-crew files a locked write or edit names (for the deny reason)
 _HARD_LIMIT = []  # set while classifying: what a delete would remove that no mode or setting allows (.git, home, /, ...)
 _ASK_DELETE = []  # set while classifying: deletes outside the project and its additional directories (asked in every mode)
+_MKDIRS = []  # set while classifying: folders an earlier literal mkdir in the top-level list creates
 _INSIDE_DELETES = []  # set while classifying: delete operands judged inside the project (asked when _MAY_RELINK)
 _MAY_RELINK = False  # set while classifying: a segment other than a delete may create, move, or relink paths (H5)
 _DELETES_SEEN = 0  # delete programs checked so far in this command: tells a delete segment from any other
+_RELINK_BEFORE = False  # H5: a segment earlier in the top-level list may create or relink paths
+_CMD_REPEATS = False  # the command has a loop or a function, so list order is not run order
+REPEATS = re.compile(r"(^|[\s;&|(`{])(for|while|until|select|function)(\s|$)|\(\)\s*\{")
+_SEG_CWD = None  # the folder the current segment runs in, tracked through literal cd/pushd; None when unknown
+# Programs that cannot create a link or move a path over another (H5): a later delete in the same command stays judged
+# by what exists now. Writing through a redirect creates a regular file, never a link.
+NO_RELINK = frozenset({"sed", "chmod", "chown", "chgrp", "touch", "mkdir", "echo", "printf", "cat", "tee", "grep",
+                       "egrep", "fgrep", "rg", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "date", "sleep",
+                       "uptime", "true", "false", "test", "[", "cd", "pushd", "popd", "pwd", "ls", "stat", "file",
+                       "diff", "cmp", "jq", "which", "type", "basename", "dirname", "realpath", "readlink"})
+CD_WORDS = frozenset({"cd", "pushd", "popd"})
 _DELETE_PATHS = None  # per command: (allowed roots, protected folders, secret folders), read once (delete_paths)
 
 
@@ -981,8 +993,9 @@ def classify_bash(command, depth: int = 0) -> str:
     if not command.strip():
         return "unknown"
     command = command.replace(SQ_DOLLAR, "$")  # a string handed to sh -c, eval, or ssh is expanded there
-    global _CMD_CHANGES_DIR, _CMD_REFERS
+    global _CMD_CHANGES_DIR, _CMD_REFERS, _CMD_REPEATS
     if depth == 0:
+        _CMD_REPEATS = bool(REPEATS.search(command)) or delete_runs_concurrently(command)
         _CMD_CHANGES_DIR = bool(CHANGES_DIR.search(command))
         _CMD_REFERS = refers_to_guard([command.lower()])
     if DELETE_GROUP.search(command):
@@ -992,7 +1005,14 @@ def classify_bash(command, depth: int = 0) -> str:
         variables, raw_values, classes = {}, [], []
         stable = not REASSIGNS.search(command)  # for, read, printf -v, export...: a value can change out of sight
         upstream = []
+        global _SEG_CWD
+        if depth == 0:
+            _SEG_CWD = posixpath.normpath(_CWD or os.getcwd())
+        start_cwd = _SEG_CWD
         for seg in segments:
+            track_cd(seg.words)
+            if depth == 0 and not _CMD_REPEATS:
+                track_mkdir(seg.words)
             if seg.writes_table:
                 classes.append("destroy")
             if seg.words and all(re.match(r"^[A-Za-z_][A-Za-z0-9_]*\+?=", w) for w in seg.words):
@@ -1006,7 +1026,13 @@ def classify_bash(command, depth: int = 0) -> str:
             if feeds_reader(seg.words) and SECRETISH.search(" ".join(upstream)):
                 classes.append("secret")  # names chosen upstream and read by xargs or while-read: assume a secret
             upstream.extend(seg.words)
-        classes += [classify_bash(inner, depth + 1) for inner in nested]
+        for inner in nested:  # classified after the list, so the folder at their position is not known once it moved
+            if _SEG_CWD != start_cwd:
+                _SEG_CWD = None
+            before = _SEG_CWD
+            classes.append(classify_bash(inner, depth + 1))
+            if _SEG_CWD != before:
+                _SEG_CWD = None
         if ("((" in command or "$[" in command) and any("$(" in v or "`" in v for v in raw_values):
             classes.append("destroy")  # arithmetic evaluates a stored $(...)
     except (ParseError, ValueError, RecursionError):
@@ -1077,12 +1103,23 @@ def classify_segment(seg: Segment, depth: int) -> str:
     outputs_cls = "unknown" if any(t not in HARMLESS_OUTPUTS for t in seg.outputs) else "read"
     prefix = seg.words[:len(seg.words) - len(drop_assignments(seg.words))]
     risky = assignment_class(prefix, depth) if prefix else "read"
-    global _MAY_RELINK
+    global _MAY_RELINK, _RELINK_BEFORE
     deletes_before = _DELETES_SEEN
     cls = worst([inputs_cls, heredoc_cls, outputs_cls, risky, tamper_class(seg), classify_words(seg.words, seg, depth)])
-    if cls != "read" and _DELETES_SEEN == deletes_before:
-        _MAY_RELINK = True  # it may create or relink a path a delete in the same command names (ln -s ~ h && rm -rf h/*)
+    if cls != "read" and _DELETES_SEEN == deletes_before and not cannot_relink(seg.words):
+        # it may create or relink a path a later delete names (ln -s ~ h && rm -rf h/*). In the top-level list order is
+        # known, so only deletes after it are affected; inside $(...) or sh -c the order is not, so all are (settle).
+        if depth == 0 and not _CMD_REPEATS:
+            _RELINK_BEFORE = True
+        else:
+            _MAY_RELINK = True
     return cls
+
+
+def cannot_relink(words) -> bool:
+    """True when the segment's program cannot create a link or move a path (NO_RELINK), after leading assignments."""
+    rest = drop_assignments(words)
+    return bool(rest) and os.path.basename(rest[0]).lower() in NO_RELINK
 
 
 def cwd_reaches_guard() -> bool:
@@ -1563,17 +1600,82 @@ def clustered_value(option: str, value_opts) -> bool:
     return len(option) > 2 and option[0] == "-" and option[1] != "-" and "-" + option[-1] in value_opts
 
 
+LIST_SEPARATOR = re.compile(r"&&|\|\||;|\n|(?<![>&|])&(?![>&])")
+
+
+def delete_runs_concurrently(command: str) -> bool:
+    """True when a delete word sits in a pipeline (`rm x | y`) or a background job (`rm x &`): it then runs alongside
+    the other parts, so list order is not run order (H5). Text-level, fail closed. O(len(command))."""
+    bounds = [(m.start(), m.end(), m.group(0)) for m in LIST_SEPARATOR.finditer(command)]
+    for hit in DELETE_WORD.finditer(command):
+        left = max((e for s, e, _ in bounds if e <= hit.start()), default=0)
+        right = next(((s, sep) for s, _, sep in bounds if s >= hit.end()), (len(command), ""))
+        element = command[left:right[0]]
+        if re.search(r"(?<![|>])\|(?![|&])", element) or right[1] == "&":
+            return True
+    return False
+
+
+def made_by_mkdir(target: str) -> bool:
+    """True when an earlier `mkdir` in the same top-level list creates the folder the target lies in: it is a real
+    folder made by this command, not a link from elsewhere. O(M) for M folders made."""
+    folder = posixpath.dirname(target) if not has_glob(target) else target.split("*")[0].rstrip("/")
+    return any(folder == made or within(folder, made) for made in _MKDIRS)
+
+
+def track_mkdir(words) -> None:
+    """Remember the folders a literal `mkdir` segment creates (resolved like delete operands). O(len(words))."""
+    rest = drop_assignments(words)
+    if not rest or os.path.basename(rest[0]) != "mkdir":
+        return
+    for word in rest[1:]:
+        if not word.startswith("-"):
+            made = delete_target(word)
+            if made is not None:
+                _MKDIRS.append(made)
+
+
+def track_cd(words) -> None:
+    """Follow the folder through a segment that is `cd`, `pushd`, or `popd` (also after `builtin`/`command`, and quoted,
+    since the lexer has removed quotes): a literal target that exists as a folder becomes the folder later relative
+    delete operands resolve against; anything else (`cd -`, popd, a variable, a missing folder) makes it unknown. Any of
+    them marks the command as changing folder. O(len(words)) plus one stat call."""
+    global _SEG_CWD, _CMD_CHANGES_DIR
+    rest = list(words)
+    while rest and rest[0] in ("builtin", "command"):
+        rest = rest[1:]
+    if not rest or os.path.basename(rest[0]) not in CD_WORDS:
+        return
+    _CMD_CHANGES_DIR = True
+    args = [w for w in rest[1:] if w not in ("-L", "-P", "--")]
+    if rest[0] == "popd" or len(args) > 1 or _SEG_CWD is None:
+        _SEG_CWD = None
+        return
+    target = args[0] if args else "~"
+    if target == "-" or has_expansion(target) or has_glob(target) or SUBST in target or PSUBST in target:
+        _SEG_CWD = None
+        return
+    if target.startswith("~"):
+        target = expand_tilde(target)
+        if target is None:
+            _SEG_CWD = None
+            return
+    path = posixpath.normpath(posixpath.join(_SEG_CWD, target))
+    _SEG_CWD = path if os.path.isdir(path) else None
+
+
 def in_folder(changed: bool, classify_rest):
     """Run classify_rest with relative paths unknown when `changed` (env -C, sudo -D, find -execdir, su -): a relative
-    delete operand there cannot be resolved, so it is asked about. The flag is restored afterwards."""
-    global _CMD_CHANGES_DIR
+    delete operand there cannot be resolved, so it is asked about. The flags are restored afterwards."""
+    global _CMD_CHANGES_DIR, _SEG_CWD
     if not changed:
         return classify_rest()
     saved, _CMD_CHANGES_DIR = _CMD_CHANGES_DIR, True
+    saved_cwd, _SEG_CWD = _SEG_CWD, None
     try:
         return classify_rest()
     finally:
-        _CMD_CHANGES_DIR = saved
+        _CMD_CHANGES_DIR, _SEG_CWD = saved, saved_cwd
 
 
 def decide_named_class(cls: str, key: str, args, seg: Segment) -> str:
@@ -1624,9 +1726,10 @@ MAX_SETTINGS_BYTES = 1 << 20  # a settings file larger than 1 MiB is not read fo
 
 def reset_delete_state() -> None:
     """Forget what the previous command noted (called at the start of each top-level command)."""
-    global _MAY_RELINK, _DELETES_SEEN, _DELETE_PATHS
+    global _MAY_RELINK, _RELINK_BEFORE, _DELETES_SEEN, _DELETE_PATHS
     _INSIDE_DELETES.clear()
-    _MAY_RELINK, _DELETES_SEEN, _DELETE_PATHS = False, 0, None
+    _MKDIRS.clear()
+    _MAY_RELINK, _RELINK_BEFORE, _DELETES_SEEN, _DELETE_PATHS = False, False, 0, None
 
 
 def settle_deletes() -> None:
@@ -1662,8 +1765,8 @@ def delete_limit_class(key: str, args, via_xargs: bool, maybe: bool = False, har
             _ASK_DELETE.append(word)  # E1: also when a link makes the real path leave the project (`link_out/*`)
         elif maybe:
             continue
-        elif missing_part(word, target):
-            _ASK_DELETE.append(word)  # created before the delete runs (another call, a background job): unknown now
+        elif (missing_part(word, target) and not made_by_mkdir(target)) or _RELINK_BEFORE:
+            _ASK_DELETE.append(word)  # created or relinked before the delete runs (earlier in the list, another call)
         else:
             _INSIDE_DELETES.append(word)
     _HARD_LIMIT.extend(hits)
@@ -1880,9 +1983,10 @@ def delete_target(word: str):
     if has_expansion(text) or SUBST in text or PSUBST in text or SAFE_VAR_VALUE in text:
         return None
     if not text.startswith("/"):
-        if _CMD_CHANGES_DIR:
+        base = _SEG_CWD if _CMD_CHANGES_DIR else (_CWD or os.getcwd())
+        if base is None:
             return None
-        text = posixpath.join(_CWD or os.getcwd(), text)
+        text = posixpath.join(base, text)
     text = posixpath.normpath(text)
     if has_glob(text) and EMPTIES_FOLDER.match(posixpath.basename(text)):
         text = posixpath.dirname(text)

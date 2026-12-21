@@ -428,9 +428,9 @@ def status_dict(res: Resolved) -> dict:
 
 DELETE_RULES = {
     "trash": "move a file to the project's trash/<YYYYMMDD-HHMMSS+HHMM>/ instead of deleting it; never rm.",
-    "permanent": ("delete for good (rm is fine), no trash. No go is needed for files this task or session created, "
-                  ".cache/ scratch, build output, merged worktrees, and claude-crew update backups; a file that existed "
-                  "before, or a tracked file with uncommitted changes, still needs the user's go, and so does emptying an "
+    "permanent": ("delete for good (rm is fine), no trash. No go is needed for deletes the task needs inside the project or "
+                  "its working folders (.cache/ scratch, build output, merged worktrees, claude-crew update backups); "
+                  "only discarding uncommitted changes in tracked files needs the user's go, and so does emptying an "
                   "existing trash/ (only after a dry run, `ccrew cleanup --trash`, and the user's yes). crew-guard checks "
                   "only rm, rmdir, unlink, shred, and srm commands. It locks .git and any folder that holds one, the "
                   "project root and every folder above it, the home folder and the config folder (also ~/.claude when "
