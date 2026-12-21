@@ -1,7 +1,7 @@
 ---
 name: tech-lead
 description: Tech Lead. Use proactively before implementation to turn a requirement into a technical plan, implementation briefs, and API contracts; after implementation to review a diff or design; and for spikes, dependency choices, and migration plans. Writes plans and reviews, not production code.
-model: opus
+model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage
 skills:

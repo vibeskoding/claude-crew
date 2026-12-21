@@ -12,6 +12,7 @@ description: Free disk from build output, Go and Python caches, stale .cache scr
 - Dry run first, every time. Read every `remove`, `move`, and `clean` line before applying.
 - The user's request to clean up is the go for the default plan: regenerable output, stale scratch, merged worktrees and branches, dangling and superseded images, anonymous volumes, unused compose networks, old build cache. Ask in one batch, with a Recommendation, before the opt-ins: `--deps`, `--unused-images`, `--remove-volume NAME` (named volumes hold data), and `--keep-days` below 7.
 - Removal is final; nothing goes to trash. That is why the tool removes only what a build, a pull, or the tool itself recreates, plus `.cache/` scratch nobody named, touched, or kept.
+- `--trash` empties the project's `trash/` (alone it runs only that section; dry run without `--apply`; never part of the default plan). `trash/` holds files the user expected to get back, so in either delete mode it is emptied only on the user's yes: show the `--trash` dry run (what goes, how much), then run `--trash --apply` only after an explicit yes to that list. After a switch to `ccrew delete permanent`, offer this once; otherwise only when the user asks to empty the trash. The delete mode never widens the default plan or skips the opt-in questions above.
 - Never remove by hand what the tool keeps. Its keep reasons are the policy: in use, locked, unmerged, uncommitted, named by a project file, listed in `.cache/KEEP`, named like a credential or backup, a named volume, a hand-made network, a stopped container.
 - Never delete a remote branch, a tag, the default branch, or another project's files. Remote branches are only reported.
 - Docker is touched only on local engines (unix or npipe sockets). A remote engine (an SSH or TCP context, `DOCKER_HOST` pointing elsewhere) needs `--context NAME` and the user's yes for that engine: it may be production.
@@ -27,6 +28,7 @@ description: Free disk from build output, Go and Python caches, stale .cache scr
 | `cache` | `.cache/` entries untouched for `--keep-days` (7); empty folders. Entries untouched for a day and not named `<YYYYMMDD>_<topic>` are renamed into that layout | Named by a project file (tracked or untracked, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/` instructions), listed in `.cache/KEEP`, in use, holding worktrees, named like a credential or backup, holding a file named like a credential, a mount point, or a git clone (a repository with a remote: report-only, remove it by hand once pushed), recent |
 | `lang` | Go build cache over `--go-cache-limit` (5 GiB) when no Go build runs, golangci-lint cache, unused uv entries, pip cache, unreferenced pnpm packages. Each tool runs from the filesystem root with its cache folder passed explicitly and printed, so a project's config cannot point it elsewhere | Go module cache (only with `--deps`), npm cache (reported), a uv folder without `CACHEDIR.TAG`, anything whose tool is running |
 | `docker` | Dangling images; tags older than the newest `--keep-tags` (2) of a repository and older than a day; exited testcontainers; anonymous volumes; compose networks; build cache unused for 24 h | Images any container uses, newest tags, images this project's files pin, named volumes, hand-made networks, stopped containers, remote engines |
+| `trash` | Only with `--trash`, never by default: every entry of the project's `trash/` (in a project only) | A symlink in `trash/` (never followed); a folder holding a mount point |
 
 Docker is machine-wide: every local engine, each counted once even when several contexts point at it. Two consequences to state in the report: an anonymous volume of a stack that is down goes with the other anonymous volumes, and a superseded tag of a locally built image cannot be pulled back, only rebuilt.
 
@@ -44,6 +46,7 @@ Worktrees belong in `.cache/<YYYYMMDD>_worktrees/<name>/`: `git worktree add .ca
 ## Quality checklist
 - [ ] A dry run was read before `--apply`, and `.cache` remove and move lines were judged one by one.
 - [ ] Every opt-in had the user's yes for the listed items.
+- [ ] `--trash --apply` ran only after the user's yes to the dry-run list, in either delete mode.
 - [ ] Nothing the tool kept was removed by hand; no remote branch, tag, or named volume went without a yes.
 - [ ] The report gives space freed, free disk before and after, what was kept and why, and the open decisions.
 

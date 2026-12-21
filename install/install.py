@@ -58,7 +58,7 @@ PERSONAL_NOTES = ("\n## Personal notes\n<!-- Add your own notes here; the instal
 MAX_AGENTS_ENV = "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"
 GUARD_DIR = "claude-crew"                   # runtime folder in the config dir: the guard hook, ccrew, the CLI catalog
 GUARD_FILES = ("crew_guard.py", "ccrew.py", "permissions.json", "update.py", "sessions.py", "agent_watch.py",
-               "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py")
+               "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py", "prefs.py")
 UPDATE_MARK = "update.py"                   # identifies the updater's SessionStart hook in settings
 DECIDE_MARK = "decide.py"                   # identifies the decision mode's SessionStart hook in settings
 DECIDE_HOOK_TIMEOUT_S = 10
@@ -67,6 +67,10 @@ CREWOFF_MARK = "crewoff.py"                 # identifies the crew switch's Sessi
 # words "ccrew on" as a prompt (CronCreate, ScheduleWakeup, a /loop skill call, a write to loop.md or scheduled_tasks.json).
 CREWOFF_MATCHER = "Agent|Task|Skill|CronCreate|ScheduleWakeup|Write|Edit|MultiEdit|Bash"
 CREWOFF_HOOK_TIMEOUT_S = 10
+PREFS_MARK = "prefs.py"                     # identifies the profile's PreToolUse hook on the subagent tool in settings
+PREFS_MATCHER = "Agent|Task"                # prefs.py agent fills a missing model or effort of a claude-crew agent
+PREFS_HOOK_TIMEOUT_S = 10
+FAIL_OPEN = " || exit 0"                   # ends the profile hook command: a missing script never blocks a spawn
 ASK_GATE_MATCHER = "AskUserQuestion"        # the tool decide.py ask-gate nudges in auto mode
 WATCH_MARK = "agent_watch.py"               # identifies the agent watchdog's PostToolUse and SubagentStop hooks in settings
 WATCH_MATCHER = "Agent|Task"                # the subagent tool (Task is its former name)
@@ -91,7 +95,8 @@ LEGACY_PERMISSIONS = {"deny": ("Read(./.env)", "Read(./.env.*)"), "ask": ("Bash(
 # Catalog groups for local tools (files, text, processes, HTTP clients, claude-crew itself): not listed as resource CLIs.
 NOT_RESOURCE_CLIS = {"core-read", "rm", "dd", "find", "sed", "chmod", "kill", "sudo", "perl", "crontab", "systemctl",
                      "service", "sort", "uniq", "tree", "yq", "shell-builtins", "curl", "wget", "httpie",
-                     "ccrew", "update.py", "sessions.py", "agent_watch.py", "cleanup.py", "progress.py", "decide.py", "gpu.py"}
+                     "ccrew", "update.py", "sessions.py", "agent_watch.py", "cleanup.py", "progress.py", "decide.py", "gpu.py",
+                     "prefs.py"}
 AGENT_TEAMS_ENV = "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"
 AGENT_TEAMS_OFF = "Agent teams (experimental) off."
 CAP_FLAGS = {"max_agents": "--max-agents", "max_heavy_jobs": "--max-heavy-jobs"}
@@ -167,15 +172,30 @@ def get_as(mapping, key, kind, default=None):
     return value if isinstance(value, kind) else default
 
 
+def runs_script(command: str, script: str) -> bool:
+    """True when `command` runs claude-crew's runtime script `script`, from any config or project folder: the path ends in
+    `claude-crew/<script>` (either slash, so a Windows path counts) with no name character around it. A foreign hook that
+    only mentions the file name (`check_prefs.py`, `my-claude-crew/prefs.py`) does not match. O(len(command))."""
+    path = f"{GUARD_DIR}/{script}"
+    for found in re.finditer(re.escape(path), str(command).replace("\\", "/")):
+        text = found.string
+        before = text[found.start() - 1] if found.start() else "/"
+        after = text[found.end()] if found.end() < len(text) else " "
+        if not (before.isalnum() or before in "_.-") and not (after.isalnum() or after in "_.-"):
+            return True
+    return False
+
+
 def without_mark(entries: list, mark: str) -> list:
-    """Hook groups with every hook whose command contains `mark` removed; emptied groups go, foreign entries stay."""
+    """Hook groups with every hook that runs the runtime script `mark` removed (see `runs_script`); emptied groups go,
+    foreign entries stay."""
     kept_entries = []
     for entry in entries:
         inner = get_as(entry, "hooks", list) if isinstance(entry, dict) else None
         if inner is None:
             kept_entries.append(entry)
             continue
-        kept = [h for h in inner if not (isinstance(h, dict) and mark in str(h.get("command", "")))]
+        kept = [h for h in inner if not (isinstance(h, dict) and runs_script(h.get("command", ""), mark))]
         if kept:
             kept_entries.append(dict(entry, hooks=kept))
     return kept_entries
@@ -724,6 +744,14 @@ class Layout:
             return f'python3 -I "$CLAUDE_PROJECT_DIR/.claude/{GUARD_DIR}/{CREWOFF_MARK}" {verb}'
         return f'"{hook_python()}" -I "{self.runtime / CREWOFF_MARK}" {verb}'
 
+    def prefs_command(self) -> str:
+        """The PreToolUse hook on the subagent tool that applies the profile; it never blocks and never decides. A missing
+        script makes Python exit 2, which Claude Code treats as a block, so the command ends in `|| exit 0` (sh and cmd);
+        only this hook gets it: the guard's command stays fail-closed."""
+        if self.scope == "project":
+            return f'python3 -I "$CLAUDE_PROJECT_DIR/.claude/{GUARD_DIR}/{PREFS_MARK}" agent{FAIL_OPEN}'
+        return f'"{hook_python()}" -I "{self.runtime / PREFS_MARK}" agent{FAIL_OPEN}'
+
     def watch_command(self) -> str:
         """The PostToolUse hook that reminds the orchestrator to watch its background agents; never blocks."""
         if self.scope == "project":
@@ -1166,8 +1194,9 @@ class Planner:
         self.add(tgt, dump_json(self.finish_settings(tgt, template)).encode("utf-8"))
 
     def finish_settings(self, tgt: Target, merged: dict) -> dict:
-        """Register the guard, updater, decision-mode, crew-switch, and agent-watch hooks exactly once, keeping every other hook; after a claude-crew
-        install, drop the v0.2 rules."""
+        """Register the guard, updater, decision-mode, crew-switch, profile, and agent-watch hooks exactly once, keeping every
+        other hook; after a claude-crew install, drop the v0.2 rules. The profile hook (prefs.py, matcher Agent|Task) has no
+        `onFailure`: it fails open and never decides. Its SessionStart lines come from the decision-mode hook."""
         out = dict(merged)
         perms = get_as(out, "permissions", dict)
         if self.prev and perms is not None:
@@ -1189,14 +1218,17 @@ class Planner:
             else:
                 del out["permissions"]
         hooks = dict(get_as(out, "hooks", dict, {}))
-        entries = without_mark(without_mark(without_mark(get_as(hooks, "PreToolUse", list, []), GUARD_MARK), DECIDE_MARK),
-                               CREWOFF_MARK)
+        entries = get_as(hooks, "PreToolUse", list, [])
+        for mark in (GUARD_MARK, DECIDE_MARK, CREWOFF_MARK, PREFS_MARK):
+            entries = without_mark(entries, mark)
         entries.append({"matcher": "*", "hooks": [{"type": "command", "command": self.lay.guard_command(),
                                                    "timeout": GUARD_TIMEOUT_S, "onFailure": "block"}]})
         entries.append({"matcher": ASK_GATE_MATCHER, "hooks": [{"type": "command", "command": self.lay.decide_command("ask-gate"),
                                                                 "timeout": DECIDE_HOOK_TIMEOUT_S}]})
         entries.append({"matcher": CREWOFF_MATCHER, "hooks": [{"type": "command", "command": self.lay.crewoff_command("gate"),
                                                                "timeout": CREWOFF_HOOK_TIMEOUT_S}]})
+        entries.append({"matcher": PREFS_MATCHER, "hooks": [{"type": "command", "command": self.lay.prefs_command(),
+                                                             "timeout": PREFS_HOOK_TIMEOUT_S}]})
         hooks["PreToolUse"] = entries
         starts = without_mark(without_mark(without_mark(get_as(hooks, "SessionStart", list, []), UPDATE_MARK), DECIDE_MARK),
                               CREWOFF_MARK)

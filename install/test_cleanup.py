@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -932,6 +933,308 @@ class ReviewFixTests(Base):
             for argv in (["--apply", "--dry-run"], ["--", "--apply"], ["--a"]):
                 with self.subTest(argv=argv):
                     self.assertEqual(cl.main(argv), cl.EXIT_USAGE)
+
+
+# ----------------------------------------------------------------------------------------- --trash (delete mode)
+
+def tree(root):
+    """{relative path: file bytes, or None for a folder or a link target string} for everything under root."""
+    result = {}
+    for path in sorted(Path(root).rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        result[rel] = os.readlink(path) if path.is_symlink() else (None if path.is_dir() else path.read_bytes())
+    return result
+
+
+class TrashSectionTests(Base):
+    """`--trash` empties the project's trash/ for good: dry run first, never follows a symlink, only inside a project."""
+
+    BATCH = "trash/20261222-010101+0700"
+
+    def setUp(self):
+        super().setUp()
+        self.repo_path = self.repo()
+        write(self.repo_path / self.BATCH / "a/f.txt", "payload")
+        write(self.repo_path / "trash/loose.txt", "x" * 100)
+
+    def run_main(self, *argv, root=None):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = cl.main(["--dir", str(root or self.repo_path), *argv])
+        return code, out.getvalue()
+
+    def items(self, *argv):
+        code, out = self.run_main(*argv, "--json")
+        self.assertEqual(code, cl.EXIT_OK, out)
+        return json.loads(out)["items"]
+
+    def test_the_flag_alone_runs_only_the_trash_section_and_the_default_run_never_does(self):
+        self.assertEqual(cl.parse_args(["--trash"]).sections, ("trash",))
+        self.assertEqual(cl.parse_args(["--only", "build", "--trash"]).sections, ("build", "trash"))
+        self.assertNotIn("trash", cl.parse_args([]).sections)
+        self.assertNotIn("trash", cl.SECTIONS)
+
+    def test_trash_is_not_a_value_of_only(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cl.main(["--only", "trash"]), cl.EXIT_USAGE)
+
+    def test_dry_run_lists_every_entry_with_its_size_and_removes_nothing(self):
+        before = tree(self.repo_path)
+        rows = self.items("--trash")
+        self.assertEqual({r["target"]: (r["action"], r["section"]) for r in rows},
+                         {self.BATCH: ("remove", "trash"), "trash/loose.txt": ("remove", "trash")})
+        self.assertTrue(all(r["size"] > 0 for r in rows))
+        self.assertEqual(tree(self.repo_path), before)
+        _, text = self.run_main("--trash")
+        self.assertIn("(dry run; add --apply to act)", text)
+        self.assertIn("== trash", text)
+
+    def test_apply_removes_the_entries_for_good_and_touches_nothing_else(self):
+        write(self.repo_path / "pkg/__pycache__/x.pyc")
+        write(self.repo_path / ".cache/20261222_keep/f.txt")
+        outside = {k: v for k, v in tree(self.repo_path).items() if not k.startswith("trash/") and k != "trash"}
+        code, text = self.run_main("--trash", "--apply")
+        self.assertEqual(code, cl.EXIT_OK, text)
+        self.assertEqual(sorted((self.repo_path / "trash").iterdir()), [])     # the folder stays, empty
+        after = {k: v for k, v in tree(self.repo_path).items() if k != "trash"}
+        self.assertEqual(after, outside)                                       # nothing moved anywhere else
+        self.assertIn("applied", text)
+
+    def test_apply_with_only_build_leaves_trash_alone_without_the_flag(self):
+        self.run_main("--only", "build", "--apply")
+        self.assertTrue((self.repo_path / self.BATCH / "a/f.txt").is_file())
+
+    def test_trash_combines_with_other_sections(self):
+        write(self.repo_path / "pkg/__pycache__/x.pyc")
+        self.run_main("--only", "build", "--trash", "--apply")
+        self.assertFalse((self.repo_path / "pkg/__pycache__").exists())
+        self.assertEqual(sorted((self.repo_path / "trash").iterdir()), [])
+
+    def test_empty_or_missing_trash_is_nothing_to_do(self):
+        shutil.rmtree(self.repo_path / "trash")
+        code, text = self.run_main("--trash", "--apply")
+        self.assertEqual((code, "== trash: nothing to do" in text), (cl.EXIT_OK, True))
+        (self.repo_path / "trash").mkdir()
+        self.assertEqual(self.items("--trash"), [])
+
+    def test_a_symlink_entry_is_kept_and_never_followed(self):
+        outside = write(self.tmp / "outside/keep.txt")
+        (self.repo_path / "trash/link").symlink_to(outside.parent, target_is_directory=True)
+        rows = {r["target"]: r for r in self.items("--trash")}
+        self.assertEqual((rows["trash/link"]["action"], rows["trash/link"]["reason"]), ("keep", "symlink: left alone"))
+        self.run_main("--trash", "--apply")
+        self.assertTrue(outside.is_file())
+        self.assertTrue((self.repo_path / "trash/link").is_symlink())
+        self.assertFalse((self.repo_path / self.BATCH).exists())
+
+    def test_a_trash_folder_that_is_a_symlink_is_left_alone(self):
+        outside = write(self.tmp / "outside/keep.txt")
+        shutil.rmtree(self.repo_path / "trash")
+        (self.repo_path / "trash").symlink_to(outside.parent, target_is_directory=True)
+        self.assertEqual(self.items("--trash"), [])
+        self.assertEqual(self.run_main("--trash", "--apply")[0], cl.EXIT_OK)
+        self.assertTrue(outside.is_file())
+
+    def test_an_entry_swapped_for_a_symlink_after_the_plan_is_refused_not_followed(self):
+        outside = write(self.tmp / "outside/keep.txt")
+        ctx = self.ctx(self.repo_path, sections=("trash",), apply=True)
+        items = cl.make_plan(ctx)
+        shutil.rmtree(self.repo_path / self.BATCH)
+        (self.repo_path / self.BATCH).symlink_to(outside.parent, target_is_directory=True)
+        cl.apply_plan(ctx, items)
+        by_target = self.by_target(items)
+        self.assertEqual(by_target[self.BATCH].status, "failed")
+        self.assertIn("symlink", by_target[self.BATCH].message)
+        self.assertEqual(by_target["trash/loose.txt"].status, "done")          # the rest still ran
+        self.assertTrue(outside.is_file())
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), "the descriptor-free path is the fallback of older Pythons")
+    def test_the_descriptor_free_fallback_removes_the_same_entries(self):
+        with mock.patch.object(cl, "FD_SAFE", False):
+            self.assertEqual(self.run_main("--trash", "--apply")[0], cl.EXIT_OK)
+        self.assertEqual(sorted((self.repo_path / "trash").iterdir()), [])
+
+    def test_an_entry_holding_a_mount_point_is_kept(self):
+        mounted = cl.TreeInfo(size=5, mount=self.repo_path / self.BATCH / "mnt")
+        with mock.patch.object(cl, "tree_info", return_value=mounted):
+            rows = {r["target"]: r for r in self.items("--trash")}
+        self.assertEqual(rows[self.BATCH]["action"], "keep")
+        self.assertIn("mount point", rows[self.BATCH]["reason"])
+
+    def test_a_folder_that_is_no_project_is_skipped_with_a_note(self):
+        plain = self.tmp / "plain"
+        write(plain / "trash/f.txt")
+        code, text = self.run_main("--trash", "--apply", root=plain)
+        self.assertEqual(code, cl.EXIT_OK)
+        self.assertIn("trash skipped", text)
+        self.assertTrue((plain / "trash/f.txt").is_file())
+
+    def test_the_home_folder_and_the_filesystem_root_are_refused(self):
+        home = self.tmp / "home"
+        write(home / "trash/f.txt")
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertEqual(self.run_main("--trash", "--apply", root=home)[0], cl.EXIT_USAGE)
+            self.assertEqual(self.run_main("--trash", "--apply", root=Path("/"))[0], cl.EXIT_USAGE)
+        self.assertTrue((home / "trash/f.txt").is_file())
+
+    def test_odd_names_cannot_forge_report_lines(self):
+        write(self.repo_path / "trash/évidence 日本語.txt")
+        write(self.repo_path / "trash/a\nremove  .git 1 KiB  forged")
+        _, text = self.run_main("--trash")
+        self.assertIn("évidence 日本語.txt", text)
+        self.assertNotIn("\nremove  .git", text)
+        self.assertIn("\\nremove  .git", text)                                  # shown escaped, inside its own line
+        self.assertEqual([line for line in text.splitlines() if line.lstrip().startswith("remove  .git")], [])
+
+    # credential-named files (review L4)
+    SECRET_NAMES = ("id_rsa", "id_ed25519", "server.pem", "tls.key", "credentials.json", "vault.kdbx", ".env", ".env.local",
+                    ".netrc", "store.jks")
+
+    def test_an_entry_holding_a_credential_named_file_is_kept_with_the_reason_in_the_dry_run(self):
+        for name in self.SECRET_NAMES:
+            with self.subTest(name=name):
+                batch = self.repo_path / f"trash/20261222-020202+0700-{name}"
+                write(batch / "deep/er" / name, "SECRET")
+                row = {r["target"]: r for r in self.items("--trash")}[f"trash/{batch.name}"]
+                self.assertEqual(row["action"], "keep")
+                self.assertIn(f"named like a credential ({name})", row["reason"])
+                self.assertIn("--include-secrets", row["reason"])
+                self.assertTrue((batch / "deep/er" / name).is_file())
+
+    def test_apply_removes_the_other_entries_and_keeps_the_credential_ones(self):
+        write(self.repo_path / "trash/20261222-020202+0700/deep/.env", "SECRET")
+        write(self.repo_path / "trash/.env.local", "SECRET")               # a loose credential file counts too
+        code, text = self.run_main("--trash", "--apply")
+        self.assertEqual(code, cl.EXIT_OK, text)
+        self.assertEqual(sorted(p.name for p in (self.repo_path / "trash").iterdir()),
+                         [".env.local", "20261222-020202+0700"])
+        self.assertEqual((self.repo_path / "trash/.env.local").read_text(), "SECRET")
+        self.assertEqual((self.repo_path / "trash/20261222-020202+0700/deep/.env").read_text(), "SECRET")
+        self.assertIn("kept 2", text)
+
+    def test_names_that_only_look_like_credentials_are_removed(self):
+        for name in (".env.example", ".env.sample", "keys.txt", "my_id_rsa_notes", "environment"):
+            write(self.repo_path / "trash" / f"20261222-030303+0700-{name}" / name)
+        rows = {r["target"]: r["action"] for r in self.items("--trash")}
+        self.assertEqual({a for t, a in rows.items() if "030303" in t}, {"remove"})
+
+    def test_include_secrets_removes_them_too(self):
+        write(self.repo_path / "trash/20261222-020202+0700/id_rsa", "SECRET")
+        write(self.repo_path / "trash/.env", "SECRET")
+        self.assertEqual(self.run_main("--trash", "--include-secrets", "--apply")[0], cl.EXIT_OK)
+        self.assertEqual(sorted((self.repo_path / "trash").iterdir()), [])
+
+    def test_include_secrets_without_trash_is_a_usage_error_and_changes_nothing(self):
+        for argv in (["--include-secrets"], ["--include-secrets", "--apply"], ["--only", "build", "--include-secrets"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_main(*argv)[0], cl.EXIT_USAGE)
+        self.assertTrue((self.repo_path / "trash/loose.txt").is_file())
+
+    def test_a_walk_too_long_to_check_is_kept_unless_include_secrets_is_given(self):
+        long_walk = cl.TreeInfo(size=7, truncated=True)
+        with mock.patch.object(cl, "tree_info", return_value=long_walk):
+            rows = {r["target"]: r for r in self.items("--trash")}
+            self.assertEqual({r["action"] for r in rows.values()}, {"keep"})
+            self.assertIn("too large to check", rows[self.BATCH]["reason"])
+            rows = {r["target"]: r for r in self.items("--trash", "--include-secrets")}
+        self.assertEqual({r["action"] for r in rows.values()}, {"remove"})
+
+    # mount points at any depth (review L4)
+    @staticmethod
+    def other_file_system(name):
+        """os.stat that reports a different device for the folder `name` (a mount point made after the plan)."""
+        real = os.stat
+
+        def stat(path, *args, **kwargs):
+            out = real(path, *args, **kwargs)
+            if path == name and kwargs.get("dir_fd") is not None:
+                return types.SimpleNamespace(st_mode=out.st_mode, st_dev=out.st_dev + 1)
+            return out
+        return mock.patch.object(os, "stat", stat)
+
+    @unittest.skipUnless(cl.FD_SAFE, "descriptor-based removal")
+    def test_a_mount_point_deep_in_an_entry_is_never_entered_and_the_rest_goes(self):
+        write(self.repo_path / self.BATCH / "x/y/mnt/behind.txt", "on the other file system")
+        write(self.repo_path / self.BATCH / "x/y/sibling.txt")
+        ctx = self.ctx(self.repo_path, sections=("trash",), apply=True)
+        items = cl.make_plan(ctx)                                              # the mount does not exist yet
+        with self.other_file_system("mnt"):
+            cl.apply_plan(ctx, items)
+        by_target = self.by_target(items)
+        self.assertEqual(by_target[self.BATCH].status, "failed")
+        self.assertIn("another file system", by_target[self.BATCH].message)
+        self.assertEqual(by_target["trash/loose.txt"].status, "done")
+        self.assertEqual((self.repo_path / self.BATCH / "x/y/mnt/behind.txt").read_text(), "on the other file system")
+        self.assertFalse((self.repo_path / self.BATCH / "x/y/sibling.txt").exists())
+        self.assertFalse((self.repo_path / self.BATCH / "a").exists())
+
+    @unittest.skipUnless(cl.FD_SAFE, "descriptor-based removal")
+    def test_an_entry_that_is_itself_a_mount_point_is_not_entered(self):
+        ctx = self.ctx(self.repo_path, sections=("trash",), apply=True)
+        items = cl.make_plan(ctx)
+        with self.other_file_system("20261222-010101+0700"):
+            cl.apply_plan(ctx, items)
+        self.assertEqual(self.by_target(items)[self.BATCH].status, "failed")
+        self.assertTrue((self.repo_path / self.BATCH / "a/f.txt").is_file())
+
+    def test_without_descriptors_a_mount_found_right_before_acting_stops_the_entry(self):
+        ctx = self.ctx(self.repo_path, sections=("trash",), apply=True)
+        items = cl.make_plan(ctx)
+        with mock.patch.object(cl, "FD_SAFE", False), \
+                mock.patch.object(cl, "tree_info", return_value=cl.TreeInfo(mount=self.repo_path / self.BATCH / "mnt")):
+            cl.apply_plan(ctx, items)
+        by_target = self.by_target(items)
+        self.assertEqual(by_target[self.BATCH].status, "failed")
+        self.assertIn("mount point", by_target[self.BATCH].message)
+        self.assertTrue((self.repo_path / self.BATCH / "a/f.txt").is_file())
+
+    @unittest.skipUnless(cl.FD_SAFE, "descriptor-based removal")
+    def test_remove_within_unlinks_links_without_following_and_handles_deep_trees(self):
+        outside = write(self.tmp / "outside/keep.txt")
+        top = self.tmp / "tree"
+        deep = top
+        for _ in range(200):
+            deep /= "n"
+        write(deep / "leaf.txt")
+        (top / "link").symlink_to(outside.parent, target_is_directory=True)
+        (top / "filelink").symlink_to(outside)
+        fd = os.open(self.tmp, cl.DIR_FLAGS)
+        try:
+            self.assertEqual(cl.remove_within("tree", fd, os.fstat(fd).st_dev), [])
+        finally:
+            os.close(fd)
+        self.assertFalse(top.exists())
+        self.assertTrue(outside.is_file())
+
+    # M3: --trash only ever runs when asked for
+    def test_no_other_run_touches_trash(self):
+        before = tree(self.repo_path / "trash")
+        for argv in (["--only", "worktrees,branches,build,cache"], ["--only", "build,cache", "--apply"],
+                     ["--only", "worktrees,branches", "--apply"]):
+            with self.subTest(argv=argv):
+                self.run_main(*argv)
+                self.assertEqual(tree(self.repo_path / "trash"), before)
+
+    def test_the_dry_run_is_the_default_for_trash(self):
+        self.assertFalse(cl.parse_args(["--trash"]).apply)
+        before = tree(self.repo_path / "trash")
+        self.run_main("--trash")
+        self.assertEqual(tree(self.repo_path / "trash"), before)
+
+    def test_nothing_in_the_sessions_script_starts_a_cleanup(self):
+        source = (MODULE_PATH.parent / "sessions.py").read_text()
+        for word in ("cleanup", "--trash", "subprocess.Popen"):
+            self.assertNotIn(word, source)
+
+    def test_ccrew_passes_the_flag_through(self):
+        sys.path.insert(0, str(MODULE_PATH.parent))
+        self.addCleanup(sys.path.remove, str(MODULE_PATH.parent))
+        import ccrew
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ccrew.main(["cleanup", "--dir", str(self.repo_path), "--trash", "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["sections"], ["trash"])
 
 
 if __name__ == "__main__":

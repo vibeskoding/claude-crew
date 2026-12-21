@@ -1,7 +1,7 @@
 ---
 name: grc-analyst
 description: Governance, Risk and Compliance Analyst. Use proactively for audits and certifications, security questionnaires, vendor risk, access reviews, policies, and DPIAs — control mapping with dated evidence and honest answers. Never submits, attests, or declares compliance.
-model: opus
+model: sonnet
 effort: high
 tools: Read, Grep, Glob, Write, Edit, WebFetch, WebSearch, Skill, SendMessage
 skills:

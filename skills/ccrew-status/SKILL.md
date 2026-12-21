@@ -1,6 +1,6 @@
 ---
 name: ccrew-status
-description: Report the claude-crew runtime in one answer — permission mode, guard, CLIs, doctor, crew switch, decision mode, approvals, version, and available update. Use on "ccrew status", "is the guard on?", or "any update?".
+description: Report the claude-crew runtime in one answer — permission mode, guard, CLIs, doctor, crew switch, decision mode, approvals, profile, delegation, delete mode, version, and update. Use on "ccrew status", "is the guard on?", or "any update?".
 ---
 
 # ccrew status
@@ -15,8 +15,8 @@ Five commands crew-guard classes as read, one answer. `ccrew` is the shim on PAT
 - `ccrew decide` exits 2 with "invalid choice" on a runtime older than 0.3.7: report "decision mode: needs update" and offer `ccrew-update`.
 
 ## Procedure
-1. `ccrew status --json`: mode and its source, registered guard hooks, CLIs found, and `crew` (`off`, `source`, `file`, `warnings`): the crew switch. When it is off, say so first: claude-crew's agents and skills are denied, crew-guard is unaffected, and only the user turns it on (`! ccrew on --local|--global`, or their words "ccrew on" for a session, or unset `CLAUDE_CREW_OFF`). A session's own switch is not in this output. A project file may only tighten the permission mode; a looser one is ignored and reported in the `ignored` field (a `Warning:` line in text output): report it, and offer the user `! ccrew mode <mode> --local`, which stores it in their config.
-2. `ccrew doctor`: exit 0 is healthy; list every `FAIL` line verbatim.
+1. `ccrew status --json`: mode and its source, registered guard hooks, CLIs found, `prefs` (`profile`, `delegate`, `delete`, each with `value` and `source`; `last_delete_change`; `shadows`: what overrides the profile), and `crew` (`off`, `source`, `file`, `warnings`): the crew switch. When it is off, say so first: claude-crew's agents and skills are denied, crew-guard is unaffected, and only the user turns it on (`! ccrew on --local|--global`, or their words "ccrew on" for a session, or unset `CLAUDE_CREW_OFF`). A session's own switch is not in this output. A project file may only tighten the permission mode; a looser one is ignored and reported in the `ignored` field (a `Warning:` line in text output): report it, and offer the user `! ccrew mode <mode> --local`, which stores it in their config.
+2. `ccrew doctor`: exit 0 is healthy; list every `FAIL` and `warn` line verbatim.
 3. `ccrew decide status --json`: `mode`, `source` (local: this project; global; or default), `approvals` (`number`, `scope`, `text`, `at`), `warnings`. Both scopes live in `<config>/claude-crew/decide.json`.
 4. For each install found (project: `.claude/.claude-crew.json` at the project root; global: `<config>/.claude-crew.json`), `python3 <runtime>/update.py status`: installed version, scope, update policy, last result.
 5. For each install, `python3 <runtime>/ccrew.py update --check`: exit 0 prints "is available" or "is up to date"; exit 1 is unreachable or failed (say so; it is not an error of the install); exit 3 means another update runs.
@@ -32,6 +32,7 @@ One table, then a note under it with every `FAIL` line and warning verbatim, the
 | CLIs found | count and names |
 | Crew switch | on or off (env, project file, global, project, or default); crew-guard stays on either way |
 | Decision mode | ask or auto (source); n standing approvals |
+| Profile, delegation, delete | fast, balanced, or deep; N tool calls; trash or permanent (each with its source); any "profile shadowed by" warning |
 | Update policy | per install: auto, notify, or off; last result |
 
 Actions: the fixes for those lines and any available update, each with one Recommendation (for example "update with `ccrew-update`?"; it updates the project and the global install alike). Offer an update; never start one from here.

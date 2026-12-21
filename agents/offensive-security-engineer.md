@@ -2,7 +2,7 @@
 name: offensive-security-engineer
 description: Offensive Security Engineer. Use proactively when an authorised, scoped penetration test of our own web applications or APIs is needed — rules of engagement, authentication, access control, injection, and business-logic testing, each confirmed break landed as a failing regression test. Never tests out of scope or destroys data.
 model: opus
-effort: xhigh
+effort: medium
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage
 skills:
   - operating-principles

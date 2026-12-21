@@ -23,7 +23,8 @@ An install is a folder `<dir>` holding the manifest `.claude-crew.json` and the 
 - The user's request to update is the go for the update itself. crew-guard classifies the update as change: strict mode blocks it and ask mode asks. When it is blocked, do not work around it: show the exact command and ask the user to run it with `!` at the start of their message.
 - Flags are only those `ccrew update --help` lists: `--check`, and `policy auto|notify|off`. Never invent one.
 - The backup is the rollback. Keep it until steps 2 to 4 pass; never remove it after a failed check.
-- A project backup sits in the project's `trash/`, which the user empties: report it, never delete it. A global backup (`<config>/backups/claude-crew-<stamp>/`) is the second exception to the working agreement's no-`rm` rule: remove it only on the user's yes to that path, or under a standing approval that names update backups (Decisions). A removal is final: the printed restore command stops working.
+- Delete mode trash (the default): a project backup sits in the project's `trash/`, which the user empties: report it, never delete it. A global backup (`<config>/backups/claude-crew-<stamp>/`) is the second exception to the working agreement's no-`rm` rule: remove it only on the user's yes to that path, or under a standing approval that names update backups (Decisions). A removal is final: the printed restore command stops working.
+- Delete mode permanent (`ccrew delete` shows it; the session context states it): once steps 2 to 4 passed, remove the global backup and the project backup without asking (the working agreement's Files section); report each removal and that its restore command no longer works. A failed check still keeps every backup.
 - No runtime (no `ccrew` on PATH and no `<dir>/claude-crew/ccrew.py`; a plugin-only load has none): nothing to update here. A plugin follows its marketplace; for the runtime, point to the Install section of the claude-crew `README.md` (one prompt that runs `SETUP.md`).
 
 ## Procedure
@@ -42,7 +43,7 @@ Run steps 1 to 6 for each install, then step 7 once.
    - Project permission mode: a looser mode in a project's `.claude/claude-crew.local.json` is no longer honoured (a project file may only tighten). The note names the project and mode; offer the user `! ccrew mode <mode> --local`, which stores it in their config.
    - Watchdogs: the installer stops this install's `agent_watch.py wait` processes that run the old code (an old one exits 143 without a message). If this session runs background agents, restart its watchdog in the background with the command the Agent-tool hook prints (`python3 <dir>/claude-crew/agent_watch.py wait --session <id>`).
    - Stuck background shells: the installer only counts them, never stops them. In this session, `python3 <dir>/claude-crew/agent_watch.py status` lists them and `reap` shows what `reap --apply` would stop; tell the user to do the same in their other sessions.
-6. **Backup.** Report the backup path and restore command exactly as printed. Project (`trash/<YYYYMMDD-HHMMSS+HHMM>-claude-backup/`): leave it; the user empties `trash/`. Global (`<config>/backups/claude-crew-<YYYYMMDD-HHMMSS+HHMM>/`): when steps 2 to 4 passed, ask once with a Recommendation to remove it, unless a standing approval covers it (quote it per Decisions and list it under "Decided for you"). On yes: check that the path is the one printed and matches that pattern, then `rm -r -- '<path>'`. crew-guard treats it as destroy; when blocked, hand the user the command for `!`.
+6. **Backup.** Report the backup path and restore command exactly as printed. Project (`trash/<YYYYMMDD-HHMMSS+HHMM>-claude-backup/`): leave it; the user empties `trash/`. Global (`<config>/backups/claude-crew-<YYYYMMDD-HHMMSS+HHMM>/`): when steps 2 to 4 passed, ask once with a Recommendation to remove it, unless the delete mode is permanent (remove both backups without asking) or a standing approval covers it (quote it per Decisions and list it under "Decided for you"). On yes: check that the path is the one printed and matches that pattern, then `rm -r -- '<path>'`. crew-guard treats it as destroy; when blocked, hand the user the command for `!`.
 7. **Restart.** Tell the user to restart every running Claude Code session: until then they keep the old hooks, agents, skills, and guard.
 
 ## Quality checklist
@@ -50,7 +51,7 @@ Run steps 1 to 6 for each install, then step 7 once.
 - [ ] Version, doctor, and hashes were checked per install after the update, in this turn.
 - [ ] Kept files, renamed-skill notes, stopped watchers, and stuck shells were reported and acted on.
 - [ ] The update ran on the user's own request, not on a notice.
-- [ ] Each backup path and restore command was reported verbatim; a project backup was left in `trash/`; a global one was removed only after passing checks and on a yes or a quoted standing approval.
+- [ ] Each backup path and restore command was reported verbatim; in delete mode trash, a project backup was left in `trash/` and a global one was removed only after passing checks and on a yes or a quoted standing approval; in delete mode permanent, both were removed only after passing checks.
 - [ ] The user was told to restart running sessions.
 
 ## Pitfalls

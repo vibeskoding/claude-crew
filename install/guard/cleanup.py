@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cleanup: find and remove what builds, tests, agents, and containers leave behind. Dry run by default.
 
-    cleanup.py [--dir DIR] [--only SECTION,...] [--apply] [--json]
+    cleanup.py [--dir DIR] [--only SECTION,...] [--trash [--include-secrets]] [--apply] [--json]
                [--keep-days N] [--keep-tags N] [--go-cache-limit GIB]
                [--deps] [--unused-images] [--remove-volume NAME ...] [--context NAME ...]
 
@@ -34,6 +34,12 @@ Sections, all by default (`--only` picks some):
              anonymous volumes no container uses; compose networks no container uses; build cache unused for
              24 h. Named volumes may hold data and are only listed, unless named with --remove-volume. Other
              unused images are listed; --unused-images removes those created over --keep-days ago.
+  trash      only with --trash (never part of the default run): every entry of the project's trash/, removed for
+             good; offered once when `ccrew delete permanent` is switched on. --trash alone runs only this section.
+             Only in a project. Kept, with the reason: an entry that is a symlink, holds a mount point (at any depth;
+             a mount made after the plan is never entered either), or holds a credential-named file (.env*, *.pem,
+             *.key, id_rsa, credentials*, *.kdbx ...); --include-secrets removes the credential ones. It is only ever
+             run by you, after the dry run: nothing in claude-crew starts it.
 
 The project sections refuse the filesystem root and the home folder (or a folder above it), and skip build and
 cache in a folder that is no project (no git repository and no project file). Removal is final: only regenerable
@@ -73,7 +79,8 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tupl
 
 EXIT_OK, EXIT_USAGE, EXIT_FAILED = 0, 2, 5
 SECTIONS = ("worktrees", "branches", "build", "cache", "lang", "docker")
-PROJECT_SECTIONS = ("worktrees", "branches", "build", "cache")
+PROJECT_SECTIONS = ("worktrees", "branches", "build", "cache", "trash")
+TRASH = "trash"               # the section --trash adds, and the project folder it empties
 DAY_S = 86400
 KEEP_DAYS = 7                 # a .cache entry untouched this long is stale scratch
 SETTLE_S = DAY_S              # a .cache entry or worktree untouched this long may be renamed or removed
@@ -130,7 +137,8 @@ FILTER_KEY = re.compile(r"(?i)^filter\..+\.(clean|smudge|process)$")
 REMOTE_OR_INCLUDE = re.compile(r"(?im)^\s*\[\s*(remote|include|includeif)\b")
 DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 FD_SAFE = (sys.version_info >= (3, 11) and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
-           and all(fn in os.supports_dir_fd for fn in (os.open, os.stat, os.unlink, os.rename, os.mkdir, os.utime)))
+           and all(fn in os.supports_dir_fd for fn in (os.open, os.stat, os.unlink, os.rename, os.mkdir, os.utime, os.rmdir))
+           and os.listdir in os.supports_fd)
 
 Check = Callable[[], Optional[str]]
 
@@ -171,6 +179,7 @@ class Options:
     unused_images: bool = False
     remove_volumes: Tuple[str, ...] = ()
     contexts: Tuple[str, ...] = ()
+    trash_secrets: bool = False      # --include-secrets: trash/ entries holding a credential-named file go too
 
 
 @dataclass
@@ -1338,6 +1347,45 @@ def plan_docker(ctx: Context) -> List[Item]:
 
 # -------------------------------------------------------------------------------------------------------- plan
 
+def trash_keep_reason(ctx: Context, entry: os.DirEntry, info: TreeInfo) -> Optional[str]:
+    """Why a trash/ entry is kept: a mount point under it, or a credential-named file (or a walk too long to tell)
+    unless --include-secrets was given."""
+    if info.mount:
+        return f"holds a mount point ({clean(ctx.rel(info.mount))}): never descended into"
+    if ctx.options.trash_secrets:
+        return None
+    secret = info.secret or (entry.name if STRONG_SECRET.match(entry.name) else None)
+    if secret:
+        return f"holds a file named like a credential ({clean(secret)}): never opened; --include-secrets removes it"
+    if info.truncated:
+        return f"over {WALK_LIMIT:,} entries: too large to check for credentials; --include-secrets removes it"
+    return None
+
+
+def trash_item(ctx: Context, entry: os.DirEntry) -> Item:
+    """One entry of trash/: removed, unless it is a symlink or trash_keep_reason says to keep it (never followed)."""
+    target = f"{TRASH}/{entry.name}"
+    if entry.is_symlink():
+        return Item(TRASH, "keep", target, "symlink: left alone")
+    info = tree_info(Path(entry.path))
+    why = trash_keep_reason(ctx, entry, info)
+    if why:
+        return Item(TRASH, "keep", target, why, info.size)
+    return Item(TRASH, "remove", target, "trash batch (ccrew cleanup --trash)", info.size, path=entry.path)
+
+
+def plan_trash(ctx: Context) -> List[Item]:
+    """Every entry of the project's trash/ folder, to remove for good. Nothing in a folder that is no project, and
+    nothing when trash/ is a symlink. O(entries under trash/)."""
+    folder = ctx.root / TRASH
+    if not folder.is_dir() or folder.is_symlink():
+        return []
+    if not ctx.is_project:
+        ctx.notes.append("not a project (no git repository and no project file): trash skipped")
+        return []
+    return [trash_item(ctx, entry) for entry in listing(folder)]
+
+
 def make_plan(ctx: Context) -> List[Item]:
     chosen = ctx.options.sections
     items: List[Item] = []
@@ -1351,6 +1399,8 @@ def make_plan(ctx: Context) -> List[Item]:
     elif "build" in chosen or "cache" in chosen:
         items += plan_build(ctx) if "build" in chosen else []
         items += plan_cache(ctx) if "cache" in chosen else []
+    if TRASH in chosen:
+        items += plan_trash(ctx)
     if "lang" in chosen:
         items += plan_lang(ctx)
     if "docker" in chosen:
@@ -1434,6 +1484,68 @@ def remove_path(path: str, root: Path) -> None:
         os.close(fd)
 
 
+def remove_within(name: str, parent_fd: int, dev: int) -> List[str]:
+    """Remove entry `name` of the folder `parent_fd` for good, never entering a folder on another file system than `dev`
+    (a mount point at any depth stays, with everything behind it) and never following a symlink. Returns what stayed.
+    O(entries); one open descriptor per level of depth; iterative, so no recursion limit."""
+    stayed: List[str] = []
+    stack: List[Tuple[str, int, int, List[str]]] = []      # (name, its fd, its parent fd, names still to visit)
+
+    def visit(child: str, pfd: int) -> None:
+        st = os.stat(child, dir_fd=pfd, follow_symlinks=False)
+        if not stat.S_ISDIR(st.st_mode):
+            os.unlink(child, dir_fd=pfd)
+        elif st.st_dev != dev:
+            stayed.append(f"{child}: on another file system, not entered")
+        else:
+            fd = os.open(child, DIR_FLAGS, dir_fd=pfd)
+            stack.append((child, fd, pfd, os.listdir(fd)))
+
+    try:
+        visit(name, parent_fd)
+        while stack:
+            child, fd, pfd, left = stack[-1]
+            if left:
+                visit(left.pop(), fd)
+                continue
+            stack.pop()
+            os.close(fd)
+            try:
+                os.rmdir(child, dir_fd=pfd)
+            except OSError:
+                if not stayed:  # a folder that holds a kept mount point cannot go either
+                    raise
+    finally:
+        for _, fd, _, _ in stack:
+            os.close(fd)
+    return stayed
+
+
+def remove_trash_entry(path: str, root: Path) -> None:
+    """Remove one trash/ entry like remove_path, but never across a file system boundary (a mount made after the plan,
+    or deep inside). Without folder descriptors the entry is checked for a mount point right before it goes."""
+    target = Path(path)
+    if target == root or not is_within(str(target), str(root)):
+        raise CleanupError("is outside the project")
+    if not FD_SAFE:
+        mount = tree_info(checked_path(path, root)).mount
+        if mount:
+            raise CleanupError(f"holds a mount point ({mount.name}): nothing removed")
+        return remove_path(path, root)
+    fd = open_dir(root, target.parent)
+    try:
+        st = stat_at(target.name, fd)
+        if st is None:
+            raise FileNotFoundError(path)
+        if stat.S_ISLNK(st.st_mode):
+            raise CleanupError("is a symlink now")
+        stayed = remove_within(target.name, fd, os.fstat(fd).st_dev)
+    finally:
+        os.close(fd)
+    if stayed:
+        raise CleanupError(f"{len(stayed)} entries not removed, first: {stayed[0]}")
+
+
 def move_path(path: str, dest: str, root: Path) -> None:
     source, target, cache = Path(path), Path(dest), root / ".cache"
     if source.parent != cache or target.parent not in (cache,) and target.parent.parent != cache:
@@ -1487,7 +1599,7 @@ def act(ctx: Context, item: Item) -> None:
         if problem:
             raise CleanupError(problem)
     if item.action == "remove" and item.path:
-        remove_path(item.path, ctx.root)
+        (remove_trash_entry if item.section == TRASH else remove_path)(item.path, ctx.root)
     elif item.action == "move" and item.path and item.dest:
         move_path(item.path, item.dest, ctx.root)
     for argv in item.commands:
@@ -1587,6 +1699,9 @@ def parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
     parser.add_argument("--dir", default=".", help="the project folder (default: the current folder)")
     parser.add_argument("--only", default="", help="comma-separated sections: " + ",".join(SECTIONS))
     parser.add_argument("--apply", action="store_true", help="act on the plan (default: dry run)")
+    parser.add_argument("--trash", action="store_true", help="empty the project's trash/ (alone: only that)")
+    parser.add_argument("--include-secrets", action="store_true",
+                        help="with --trash: also remove entries holding credential-named files (default: kept)")
     parser.add_argument("--json", action="store_true", help="print the plan or result as JSON")
     parser.add_argument("--keep-days", type=int, default=KEEP_DAYS, help=f".cache age to remove (default {KEEP_DAYS})")
     parser.add_argument("--keep-tags", type=int, default=KEEP_TAGS, help=f"newest image tags kept (default {KEEP_TAGS})")
@@ -1599,15 +1714,17 @@ def parse_args(argv: Optional[List[str]]) -> argparse.Namespace:
     parser.add_argument("--context", action="append", default=[], metavar="NAME",
                         help="act on this Docker context only, local or remote (repeatable)")
     args = parser.parse_args(argv)
-    sections = tuple(s.strip() for s in args.only.split(",") if s.strip()) or SECTIONS
+    sections = tuple(s.strip() for s in args.only.split(",") if s.strip()) or (() if args.trash else SECTIONS)
     unknown = [s for s in sections if s not in SECTIONS]
     if unknown:
         parser.error(f"unknown section(s): {', '.join(unknown)}; choose from {', '.join(SECTIONS)}")
     if args.keep_days < 1 or args.keep_tags < 1 or args.go_cache_limit < 0:
         parser.error("--keep-days and --keep-tags must be at least 1, --go-cache-limit at least 0")
+    if args.include_secrets and not args.trash:
+        parser.error("--include-secrets only goes with --trash")
     if not Path(os.path.expanduser(args.dir)).is_dir():
         parser.error(f"--dir {args.dir}: not a folder")
-    args.sections = tuple(s for s in SECTIONS if s in sections)
+    args.sections = tuple(s for s in SECTIONS if s in sections) + ((TRASH,) if args.trash else ())
     return args
 
 
@@ -1618,7 +1735,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return EXIT_OK if exc.code == 0 else EXIT_USAGE
     options = Options(apply=args.apply, sections=args.sections, keep_days=args.keep_days, keep_tags=args.keep_tags,
                       go_cache_limit=args.go_cache_limit, deps=args.deps, unused_images=args.unused_images,
-                      remove_volumes=tuple(args.remove_volume), contexts=tuple(args.context))
+                      remove_volumes=tuple(args.remove_volume), contexts=tuple(args.context),
+                      trash_secrets=args.include_secrets)
     ctx = Context(Path(os.path.expanduser(args.dir)).resolve(), options)
     unsafe = unsafe_root(ctx.root) if set(options.sections) & set(PROJECT_SECTIONS) else None
     if unsafe:

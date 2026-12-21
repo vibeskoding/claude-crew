@@ -507,11 +507,14 @@ CLAUDE_CLI = {
 }
 
 SHELL_CORE = {
+    # v0.4.0 hard limits: no mode or `ccrew delete` setting lets Claude delete / (test_hard_limits); find -delete over /
+    # can match the home folder (delta round 3, N1)
+    LOCKED: ["rm -rf /", "find / -name x -delete"],
     DESTROY: [
-        "rm x", "rm -rf /", "rm -f a b", "rm", "rmdir d", "shred -u f", "dd if=/dev/zero of=/dev/sda",
+        "rm x", "rm -f a b", "rm", "rmdir d", "shred -u f", "dd if=/dev/zero of=/dev/sda",
         "dd of=x if=y bs=1M", "mkfs.ext4 /dev/sdb1", "mkfs -t ext4 /dev/sdb", "wipefs -a /dev/sdb", "fdisk /dev/sda",
         "parted /dev/sda mklabel gpt", "truncate -s 0 f", "shutdown -h now", "reboot", "poweroff", "halt",
-        "crontab -r", "find . -delete", "find / -name x -delete", "find . -name '*.tmp' -type f -delete", "/bin/rm x",
+        "crontab -r", "find . -delete", "find . -name '*.tmp' -type f -delete", "/bin/rm x",
     ],
     CHANGE: [
         "chmod -R 755 d", "chown -R u:g d", "kill 123", "kill -9 123", "pkill nginx", "killall node",
@@ -1054,7 +1057,7 @@ SECRET_BASH = [
     ("cat notes.key.txt", R), ("head -n1 .env.example", R), ("grep KEY .env.example", R), ("tail -n 5 id_rsa.pub", R),
     ("less README.md", R), ("grep -r KEY src", R), ("wc -l < .env.example", R), ("wc -l < README.md", R),
     ("source ./setup.sh", U), ("cp a b", U), ("cp .env.example .env.local", S), ("scp a.txt host:/tmp/", C),
-    ("ls .env", R), ("ls -la .env", R), ("stat .env", R), ("test -f .env", R), ("rm .env", D), ("mv .env .env.old", U),
+    ("ls .env", R), ("ls -la .env", R), ("stat .env", R), ("test -f .env", R), ("rm .env", L), ("mv .env .env.old", U),  # deleting a secret file is a hard limit
     # printenv / env
     ("printenv", S), ("printenv HOME", S), ("env", S), ("env | sort", S), ("printenv | grep PATH", S), ("FOO=1 env", S),
     ("env FOO=1 make", U), ("env FOO=1 BAR=2 ls", R), ("env FOO=1 kubectl get pods", R),
@@ -1589,7 +1592,8 @@ class TamperProtectionTests(GuardTestCase):
             (f"rm -rf $HOME/.claude/backups/{stamp}", D), (f"rm -rf /cfg/backups/{stamp}", D), (f"rm -rf .claude/backups/{stamp}", D),
             (f"rm -rf ~/.claude/{stamp}", D), ("rm -f ~/.claude/claude-crew.json", D), ("rm -rf ~/.claude/claude-crew-old", D),
             ("rm -rf ~/.claude/claude-crew.bak", D), (f"mv ~/.claude/{stamp} /tmp/x", U), ("rm -rf ~/work/claude-crew/build", D),
-            ("cp x ~/work/claude-crew/README.md", U), ("sed -i s/a/b/ ~/Developer/claude-crew/install/guard/update.py", C),
+            # a checkout named claude-crew that cannot exist here (a real checkout holds crew_guard.py and is locked)
+            ("cp x ~/work/claude-crew/README.md", U), ("sed -i s/a/b/ /no-such-root-v040/claude-crew/install/guard/update.py", C),
             # the runtime folder itself, by exact path parts, stays locked
             ("rm -rf ~/.claude/claude-crew", L), ("rm -rf ~/.claude/claude-crew/", L), ("rm ~/.claude/claude-crew/update.py", L),
             ("echo x > ~/.claude/claude-crew/mode.json", L), ("cp x ~/.claude/claude-crew/crew_guard.py", L),
@@ -2469,12 +2473,20 @@ class StandingApprovalTests(RunCallFixture):
         self.set_global({"mode": "yolo"})
         self.assertIn("claude-crew", str(Path(__file__).resolve()))  # the repository folder carries the name: not a reason
         with mock.patch.object(guard, "_CWD", str(Path(__file__).resolve().parent)):
-            for command in ("rm $f", 'rm "$f"', "touch $f", "kill $pid", "kill -0 $pid", "kill $!", "kill -TERM $(cat run.pid)",
-                            'for f in *.log; do rm "$f"; done', "echo x > $OUT", "cp a $B", "tee $LOG", "rm -f $TMPDIR/*.o",
-                            "mv $a $b", "chmod 644 $f", "truncate -s 0 $f", 'rm -- "$f"', "rm $(ls)", "sed -i s/a/b/ $f"):
+            for command in ("touch $f", "kill $pid", "kill -0 $pid", "kill $!", "kill -TERM $(cat run.pid)",
+                            "echo x > $OUT", "cp a $B", "tee $LOG", "mv $a $b", "chmod 644 $f", "truncate -s 0 $f",
+                            "sed -i s/a/b/ $f"):
                 with self.subTest(command=command):
                     inner = self.run_call("Bash", {"command": command}, "bypassPermissions")
                     self.assertEqual(inner["permissionDecision"], "allow")
+                    self.assertNotEqual(guard.classify_bash(command), LOCKED)
+            # v0.4.0: a delete whose target the guard cannot resolve may lie outside the project, so it is asked about in
+            # every mode (test_hard_limits); it is still not locked
+            for command in ("rm $f", 'rm "$f"', 'for f in *.log; do rm "$f"; done', "rm -f $TMPDIR/*.o", 'rm -- "$f"',
+                            "rm $(ls)"):
+                with self.subTest(command=command):
+                    inner = self.run_call("Bash", {"command": command}, "bypassPermissions")
+                    self.assertEqual(inner["permissionDecision"], "ask")
                     self.assertNotEqual(guard.classify_bash(command), LOCKED)
 
     def test_a_write_to_a_variable_is_still_locked_when_the_command_names_the_config_or_runtime(self):

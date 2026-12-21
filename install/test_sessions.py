@@ -1144,6 +1144,295 @@ class RestoreTests(Base):
         self.assertEqual(len(self.backups()), 2)
 
 
+class DeleteModeTests(Base):
+    """`ccrew delete trash|permanent`: sessions.py asks prefs.py (the real <config>/claude-crew/prefs.json, here under the
+    fake config) and removes for good only in permanent mode; any lookup problem means trash."""
+
+    def setUp(self):
+        super().setUp()
+        self.s1, self.s2 = self.add_session(self.src, sid(1)), self.add_session(self.src, sid(2))
+        self.add_job(self.src, self.s1)
+        self.prefs = sessions.prefs_module()
+
+    def set_prefs(self, data):
+        path = self.config / "claude-crew" / "prefs.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+
+    def permanent(self):
+        self.set_prefs({"delete": "permanent"})
+
+    def delete(self, *ids, extra=()):
+        return self.run_cli("delete", *ids, "--from", self.src, *extra)
+
+    def batches(self):
+        folder = self.config / "trash"
+        return sorted(folder.iterdir()) if folder.exists() else []
+
+    def traces(self, session):
+        """Every path under the sandbox (config, work folders, trash, backups) that still carries the session id."""
+        return [p for p in self.tmp.rglob("*") if session in p.name]
+
+    def failing_discard(self, fail_on):
+        """prefs.discard that raises for the n-th call (1-based) and works otherwise."""
+        real, calls = self.prefs.discard, {"n": 0}
+
+        def discard(path):
+            calls["n"] += 1
+            if calls["n"] in fail_on:
+                raise PermissionError(13, "denied", str(path))
+            return real(path)
+        return mock.patch.object(self.prefs, "discard", discard)
+
+    # delete
+    def test_permanent_delete_removes_every_artifact_and_keeps_no_trash_and_no_backup(self):
+        self.permanent()
+        code, out, err = self.delete(self.s1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.traces(self.s1), [])                   # nothing of it anywhere, not even moved aside
+        self.assertFalse((self.config / "jobs" / self.s1[:8]).exists())
+        self.assertEqual(self.backups(), [])
+        self.assertEqual(self.batches(), [])
+        self.assertIn("no backup and no trash batch were kept", out)
+        self.assertNotIn("Backup:", out)
+        self.assertTrue((self.proj(self.src) / f"{self.s2}.jsonl").exists())     # the other session is untouched
+        self.assertIn(f"file-history/{self.s2}/h@v1", self.state())
+        rows = [json.loads(line) for line in (self.config / "history.jsonl").read_text().splitlines()]
+        self.assertEqual([r["sessionId"] for r in rows], [self.s2])
+
+    def test_permanent_delete_json_has_no_backup_and_no_trash(self):
+        self.permanent()
+        code, out, _ = self.delete(self.s1, extra=["--json"])
+        data = json.loads(out)
+        self.assertEqual((code, data["backup"], data["restore_command"], data["trash"]), (0, None, None, None))
+        self.assertTrue(any("permanent" in note for note in data["notes"]))
+
+    def test_permanent_dry_run_writes_and_removes_nothing(self):
+        self.permanent()
+        before = self.snapshot(dirs=True)
+        code, out, _ = self.delete(self.s1, extra=["--dry-run"])
+        self.assertEqual((code, self.snapshot(dirs=True)), (0, before))
+        self.assertIn("Dry run", out)
+
+    def test_permanent_delete_leaves_earlier_backups_and_trash_alone(self):
+        self.delete(self.s2)                                          # trash mode: a backup and a batch
+        backups, batches = self.backups(), self.batches()
+        self.permanent()
+        self.assertEqual(self.delete(self.s1)[0], 0)
+        self.assertEqual((self.backups(), self.batches()), (backups, batches))
+        self.assertTrue(any(batches[0].rglob(f"{self.s2}.jsonl")))
+
+    def test_permanent_rerun_finds_nothing_to_delete(self):
+        self.permanent()
+        self.delete(self.s1)
+        code, _, err = self.delete(self.s1)
+        self.assertEqual(code, 4)                                     # gone for good: no trash batch to recognise it by
+        self.assertIn(self.s1, err)
+
+    def test_permanent_delete_that_fails_rolls_back_and_keeps_its_backup(self):
+        self.permanent()
+        before = self.state()
+        real, seen = os.replace, {"n": 0}
+
+        def flaky(src, dst):
+            if "trash" in str(dst):
+                seen["n"] += 1
+                if seen["n"] == 3:
+                    raise OSError("boom")
+            return real(src, dst)
+
+        with mock.patch.object(os, "replace", flaky):
+            code, _, err = self.delete(self.s1)
+        self.assertEqual((code, self.state()), (5, before))
+        self.assertIn("rolled back", err)
+        self.assertEqual(len(self.backups()), 1)                      # still there: nothing was removed for good
+
+    def test_a_removal_that_fails_keeps_the_backup_and_the_batch_and_says_so(self):
+        self.permanent()
+        with self.failing_discard({1}):
+            code, out, _ = self.delete(self.s1)
+        self.assertEqual((code, len(self.backups()), len(self.batches())), (0, 1, 1))
+        self.assertIn("failed", out)
+        self.assertIn("Restore:", out)
+        self.assertEqual(self.run_cli("restore", self.backups()[0])[0], 0)       # and it is still restorable
+        self.assertTrue((self.proj(self.src) / f"{self.s1}.jsonl").exists())
+
+    def test_the_backup_stays_when_only_its_own_removal_fails(self):
+        self.permanent()
+        with self.failing_discard({2}):
+            code, out, _ = self.delete(self.s1)
+        self.assertEqual((code, len(self.backups()), self.batches()), (0, 1, []))
+        self.assertIn("Backup:", out)
+
+    # move
+    def test_permanent_move_keeps_the_backup_during_the_move_and_removes_it_after_verifying(self):
+        self.permanent()
+        seen = {}
+        real = sessions.finish_permanent
+
+        def spy(plan, backup, trash):
+            seen["backups"] = list(self.backups())                    # the safety backup exists until the move is checked
+            seen["intact"] = sessions.moved_intact(plan)
+            return real(plan, backup, trash)
+
+        with mock.patch.object(sessions, "finish_permanent", spy):
+            code, out, err = self.move(self.s1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((len(seen["backups"]), seen["intact"]), (1, True))
+        self.assertEqual((self.backups(), self.batches()), ([], []))
+        self.assertTrue((self.proj(self.dst) / f"{self.s1}.jsonl").exists())
+        self.assertFalse((self.proj(self.src) / f"{self.s1}.jsonl").exists())
+        self.assertIn(str(self.dst).encode(), (self.proj(self.dst) / f"{self.s1}.jsonl").read_bytes())  # rewritten too
+        self.assertNotIn("Backup:", out)
+
+    def test_permanent_move_keeps_its_backup_when_the_move_cannot_be_verified(self):
+        self.permanent()
+        with mock.patch.object(sessions, "moved_intact", return_value=False):
+            code, out, _ = self.move(self.s1)
+        self.assertEqual((code, len(self.backups())), (0, 1))
+        self.assertIn("could not be verified", out)
+        self.assertEqual(self.run_cli("restore", self.backups()[0])[0], 0)
+        self.assertTrue((self.proj(self.src) / f"{self.s1}.jsonl").exists())
+
+    def test_moved_intact_is_true_only_when_every_file_is_at_its_destination_and_gone_from_the_source(self):
+        plan = sessions.plan_move(sessions.Store(self.config), [self.s1], False, str(self.src), str(self.dst), [])
+        sessions.execute(plan, "20261222-000000+0700")
+        self.assertTrue(sessions.moved_intact(plan))
+        step = next(s for s in plan.steps if s.kind == sessions.MOVE and s.path.suffix == ".jsonl")
+        step.path.write_text("a copy is back at the source")
+        self.assertFalse(sessions.moved_intact(plan))                 # still at the source: not moved
+        step.path.unlink()
+        self.assertTrue(sessions.moved_intact(plan))
+        step.dest.unlink()
+        self.assertFalse(sessions.moved_intact(plan))                 # gone from both places: lost, never "verified"
+
+    def test_permanent_move_that_fails_rolls_back_and_keeps_its_backup(self):
+        self.permanent()
+        before = self.state()
+        real = sessions.transform_file
+
+        def flaky(path, fn, write, park):
+            if write and path.name == "history.jsonl":
+                raise OSError("disk full")
+            return real(path, fn, write, park)
+
+        with mock.patch.object(sessions, "transform_file", flaky):
+            code, _, err = self.move(self.s1, self.s2)
+        self.assertEqual((code, self.state(), len(self.backups())), (5, before, 1))
+        self.assertIn("rolled back", err)
+
+    # restore
+    def test_permanent_restore_keeps_no_undo_backup_and_no_trash_batch(self):
+        self.move(self.s1)                                            # trash mode: the backup to restore
+        backup = self.backups()[0]
+        self.permanent()
+        batches = self.batches()
+        code, out, err = self.run_cli("restore", backup)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.backups(), [backup])                    # no undo backup, the archive itself is the user's
+        self.assertEqual(self.batches(), batches)                     # this restore added none
+        self.assertIn("no undo backup and no trash batch were kept", out)
+        self.assertTrue((self.proj(self.src) / f"{self.s1}.jsonl").exists())
+        self.assertFalse((self.proj(self.dst) / f"{self.s1}.jsonl").exists())
+        self.assertFalse(any(self.tmp.rglob(f"trash/**/{self.s1}.jsonl")))      # the moved copy is gone for good
+
+    def test_trash_restore_still_keeps_the_undo_backup(self):
+        self.move(self.s1)
+        code, out, _ = self.run_cli("restore", self.backups()[0])
+        self.assertEqual((code, len(self.backups())), (0, 2))
+        self.assertIn("Undo this restore", out)
+
+    def test_a_failed_removal_after_a_restore_names_the_undo_command(self):
+        self.move(self.s1)
+        self.permanent()
+        with self.failing_discard({1}):
+            code, out, _ = self.run_cli("restore", self.backups()[0])
+        self.assertEqual((code, len(self.backups())), (0, 2))
+        self.assertIn("failed", out)
+        self.assertIn("restore", out.split("failed", 1)[1])
+
+    # fallback: any problem with the lookup means trash
+    def assert_trash_behaviour(self):
+        code, out, err = self.delete(self.s1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((len(self.backups()), len(self.batches())), (1, 1))
+        self.assertTrue(any(self.batches()[0].rglob(f"{self.s1}.jsonl")))
+        self.assertIn("Backup:", out)
+
+    def test_no_prefs_file_means_trash(self):
+        self.assert_trash_behaviour()
+
+    def test_an_explicit_trash_value_is_the_same_as_the_default(self):
+        self.set_prefs({"delete": "trash"})
+        self.assert_trash_behaviour()
+
+    def test_a_corrupt_prefs_file_means_trash(self):
+        for raw in ("{ not json", "", "[]", '"permanent"', "\x00\x01"):
+            with self.subTest(raw=raw):
+                self.set_prefs(raw)
+                self.assertEqual(sessions.delete_mode(), "trash")
+        self.set_prefs("{ not json")
+        self.assert_trash_behaviour()
+
+    def test_an_invalid_value_means_trash(self):
+        for value in ("shred", "PERMANENT", "", None, True, 1, ["permanent"]):
+            with self.subTest(value=value):
+                self.set_prefs({"delete": value})
+                self.assertEqual(sessions.delete_mode(), "trash")
+
+    def test_an_unreadable_prefs_file_means_trash(self):
+        self.set_prefs({"delete": "permanent"})
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")):
+            self.assertEqual(sessions.delete_mode(), "trash")
+
+    def test_a_missing_or_broken_prefs_module_means_trash(self):
+        self.permanent()
+        with mock.patch.dict(sys.modules, {"prefs": None}):          # `import prefs` raises ImportError
+            self.assertIsNone(sessions.prefs_module())
+            self.assertEqual(sessions.delete_mode(), "trash")
+            self.assert_trash_behaviour()
+
+    def test_a_lookup_that_raises_means_trash(self):
+        self.permanent()
+        with mock.patch.object(self.prefs, "resolve", side_effect=RuntimeError("boom")):
+            self.assertEqual(sessions.delete_mode(), "trash")
+
+    # scope: local wins over global
+    def test_the_project_value_beats_the_global_one(self):
+        key = self.prefs.decide.project_key(dict(os.environ), os.getcwd())
+        self.set_prefs({"delete": "trash", "projects": {key: {"delete": "permanent"}}})
+        self.assertEqual(sessions.delete_mode(), "permanent")
+        self.set_prefs({"delete": "permanent", "projects": {key: {"delete": "trash"}}})
+        self.assertEqual(sessions.delete_mode(), "trash")
+        self.set_prefs({"delete": "permanent", "projects": {"/another/project": {"delete": "trash"}}})
+        self.assertEqual(sessions.delete_mode(), "permanent")
+
+    def test_a_permanent_operation_never_empties_a_projects_trash(self):
+        # `ccrew cleanup --trash` runs only on the user's go after a dry run: no sessions operation may start it
+        project = self.folder("proj-with-trash")
+        kept = project / "trash" / "20261222-010101+0700" / "f.txt"
+        kept.parent.mkdir(parents=True)
+        kept.write_text("x")
+        self.permanent()
+        cwd = os.getcwd()
+        os.chdir(project)
+        self.addCleanup(os.chdir, cwd)
+        self.assertEqual(self.delete(self.s1)[0], 0)
+        self.assertEqual(self.move(self.s2)[0], 0)
+        self.assertEqual(kept.read_text(), "x")
+        source = MODULE_PATH.read_text()
+        self.assertTrue(all(word not in source for word in ("cleanup", "--trash")))
+
+    # through a real process (isolated mode: prefs.py must be found next to sessions.py)
+    def test_a_real_process_honours_the_mode(self):
+        self.permanent()
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.config))
+        done = subprocess.run([sys.executable, "-I", str(MODULE_PATH), "delete", self.s1, "--from", str(self.src)],
+                              env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.traces(self.s1), self.backups(), self.batches()), ([], [], []))
+
+
 class CliProcessTests(Base):
     def test_exit_codes_and_output_through_a_real_process(self):
         session = self.add_session(self.src, sid(1))

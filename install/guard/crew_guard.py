@@ -57,7 +57,7 @@ READERS = {"cat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg"
            "nawk", "cut", "strings", "xxd", "od", "hexdump", "base64", "source", ".", "cp", "scp", "sftp", "rsync",
            "tac", "nl", "sort", "uniq", "wc", "diff", "diff3", "sdiff", "cmp", "comm", "join", "paste", "fold", "rev",
            "column", "split", "csplit", "zcat", "zgrep", "bzcat", "xzcat", "jq", "yq", "md5sum", "sha1sum",
-           "sha256sum", "sha512sum", "bat", "batcat", "view", "vim", "vi", "nano", "emacs", "curl", "wget", "http",
+           "sha256sum", "sha512sum", "b2sum", "bat", "batcat", "view", "vim", "vi", "nano", "emacs", "curl", "wget", "http",
            "https", "xh", "gsutil", "aws", "dd", "install", "openssl", "gpg", "iconv", "tr", "expand", "unexpand",
            "fmt", "pr", "look", "tee", "git"}
 GIT_READERS = {"show", "diff", "cat-file", "grep", "blame", "log", "archive"}
@@ -86,6 +86,8 @@ PLAIN_PROBES = ("id_rsa", "id_ed25519", "id_ecdsa", "x.pem", "x.key", "credentia
                 "config.json", "hosts.yml", "x.p12", "x.kdbx")
 SECRET_DIRS = (".ssh", ".aws", ".kube", ".docker", ".gnupg", "gh", "gcloud", "op")
 SECRET_NAME_HINT = re.compile(r"env|secret|cred|key|pem|token|tfstate|id_|passw|p12|pfx|kdbx", re.I)
+SAFE_VAR_VALUE = "/safe-var"  # what a well-known variable ($HOME, $PWD, $TMPDIR, ...) stands for once resolved: /safe-var.NAME.
+SAFE_VAR_MARK = re.compile(re.escape(SAFE_VAR_VALUE) + r"\.([A-Za-z_][A-Za-z0-9_]*)\.")
 SAFE_VARS = {"HOME", "PWD", "OLDPWD", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "SHELL", "CLAUDE_PROJECT_DIR",
              "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "HOSTNAME"}
 RISKY_ASSIGNMENT = re.compile(r"^(GIT_\w+|\w*PAGER|EDITOR|VISUAL|LD_\w+|DYLD_\w+|PYTHON\w*|NODE_OPTIONS|BASH_ENV|ENV|"
@@ -175,9 +177,10 @@ DRY_RUN_VALUES = {"", "client", "server", "true", "all"}
 # The mode and the guard itself: the model must not change them (only the user, through ccrew).
 RUNTIME_FILES = {"crew_guard.py", "ccrew.py", "permissions.json", "mode.json", "update.py", "sessions.py",
                  "agent_watch.py", "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "decide.json",
-                 "update.json", "update.lock", "update.log", "crewoff.py", "crewoff.json"}
+                 "update.json", "update.lock", "update.log", "crewoff.py", "crewoff.json", "prefs.py", "prefs.json",
+                 "prefs.log"}
 RUNTIME_TOOLS = {"ccrew", "ccrew.py", "update.py", "sessions.py", "agent_watch.py", "cleanup.py", "progress.py",
-                 "decide.py", "gpu.py", "crewoff.py"}
+                 "decide.py", "gpu.py", "crewoff.py", "prefs.py"}
 RUNTIME_SCRIPTS = RUNTIME_TOOLS - {"ccrew"}
 SCRIPT_NAMES = RUNTIME_SCRIPTS | {"install.py"}
 PY_FLAGS = re.compile(r"^-[IuBEsSOqbdvRP]+$")  # interpreter flags without a value, allowed before the script
@@ -200,6 +203,7 @@ NAMES_DECIDE = re.compile(
 UNIQUE_GUARDED = frozenset({"crew_guard.py", "agent_watch.py", "decide.json", "claude-crew.local.json", "crewoff.py"})  # only claude-crew uses these
 GENERIC_GUARDED = frozenset(RUNTIME_FILES) - UNIQUE_GUARDED  # update.py, permissions.json, mode.json, ... also names in other projects
 GUARDED_NAMES = frozenset(RUNTIME_FILES | {"claude-crew.local.json"})
+DECISION_FILES = frozenset({"decide.json", "decide.py", "claude-crew.local.json"})  # where standing approvals live
 SWITCH_STATE = "crewoff*.json"  # the crew switch's state: crewoff.json and one crewoff-<session id>.json per session (generic names)
 
 
@@ -216,7 +220,8 @@ def glob_may_name_switch_state(last: str) -> bool:
 CONFIG_SPELLINGS = ("$claude_config_dir", "${claude_config_dir}", "$home/.claude", "${home}/.claude", "~/.claude")
 SETTINGS_MARKS = (".claude/settings", "managed-settings")
 READ_ONLY = {"cat", "less", "more", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "ag", "jq", "ls", "stat",
-             "file", "diff", "cmp", "md5sum", "sha256sum", "bat", "batcat", "view", "test", "[", "[["}
+             "file", "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "sha512sum", "b2sum", "bat", "batcat", "view",
+             "test", "[", "[[", "readlink", "realpath", "basename", "dirname"}
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 HARMLESS_OUTPUTS = {"/dev/null", "/dev/stdout", "/dev/stderr", "-"}
 
@@ -907,6 +912,13 @@ _CWD = ""  # the tool call's working directory, set by run()
 _CMD_REFERS = False  # the whole command being classified refers to the config or runtime (refers_to_guard)
 _LOCK_BY_VARIABLE = False  # set while classifying: a write was locked only because a variable or glob may name the guard's files
 _CMD_CHANGES_DIR = False  # the command being classified changes directory: relative script paths cannot be trusted
+_LOCKED_FILES = []  # set while classifying: claude-crew files a locked write or edit names (for the deny reason)
+_HARD_LIMIT = []  # set while classifying: what a delete would remove that no mode or setting allows (.git, home, /, ...)
+_ASK_DELETE = []  # set while classifying: deletes outside the project and its additional directories (asked in every mode)
+_INSIDE_DELETES = []  # set while classifying: delete operands judged inside the project (asked when _MAY_RELINK)
+_MAY_RELINK = False  # set while classifying: a segment other than a delete may create, move, or relink paths (H5)
+_DELETES_SEEN = 0  # delete programs checked so far in this command: tells a delete segment from any other
+_DELETE_PATHS = None  # per command: (allowed roots, protected folders, secret folders), read once (delete_paths)
 
 
 def is_interpreter(name: str) -> bool:
@@ -962,8 +974,10 @@ def own_tool(token: str) -> bool:
 def classify_bash(command, depth: int = 0) -> str:
     if not isinstance(command, str):
         return "destroy"
+    if depth == 0:
+        reset_delete_state()
     if depth > MAX_DEPTH or len(command) > MAX_COMMAND_CHARS:
-        return "destroy"
+        return unreadable(command)
     if not command.strip():
         return "unknown"
     command = command.replace(SQ_DOLLAR, "$")  # a string handed to sh -c, eval, or ssh is expanded there
@@ -971,6 +985,8 @@ def classify_bash(command, depth: int = 0) -> str:
     if depth == 0:
         _CMD_CHANGES_DIR = bool(CHANGES_DIR.search(command))
         _CMD_REFERS = refers_to_guard([command.lower()])
+    if DELETE_GROUP.search(command):
+        _ASK_DELETE.append("a glob group crew-guard cannot read")  # `rm -rf @(.git)`, zsh `.gi(t)`: the lexer splits them
     try:
         segments, nested = Lexer(command).run()
         variables, raw_values, classes = {}, [], []
@@ -994,8 +1010,17 @@ def classify_bash(command, depth: int = 0) -> str:
         if ("((" in command or "$[" in command) and any("$(" in v or "`" in v for v in raw_values):
             classes.append("destroy")  # arithmetic evaluates a stored $(...)
     except (ParseError, ValueError, RecursionError):
-        return "destroy"
+        classes = [unreadable(command)]
+    if depth == 0:
+        settle_deletes()
     return worst(classes)
+
+
+def unreadable(command: str) -> str:
+    """A command the guard cannot read is destroy; one that may run a delete program is also asked about (fail closed)."""
+    if DELETE_WORD.search(command):
+        _ASK_DELETE.append("a command crew-guard cannot parse")
+    return "destroy"
 
 
 def remember(words, variables: dict, raw_values: list) -> None:
@@ -1032,7 +1057,7 @@ def resolve(word: str, variables: dict, stable: bool = True) -> str:
         if name in variables:
             return variables[name] if variables[name] is not None else m.group(0)
         if name in SAFE_VARS:
-            return "/safe-var"
+            return f"{SAFE_VAR_VALUE}.{name}."  # which variable stays readable: $HOME is resolved for deletes, and shown
         return m.group(0)
     return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)", sub, word)
 
@@ -1052,7 +1077,12 @@ def classify_segment(seg: Segment, depth: int) -> str:
     outputs_cls = "unknown" if any(t not in HARMLESS_OUTPUTS for t in seg.outputs) else "read"
     prefix = seg.words[:len(seg.words) - len(drop_assignments(seg.words))]
     risky = assignment_class(prefix, depth) if prefix else "read"
-    return worst([inputs_cls, heredoc_cls, outputs_cls, risky, tamper_class(seg), classify_words(seg.words, seg, depth)])
+    global _MAY_RELINK
+    deletes_before = _DELETES_SEEN
+    cls = worst([inputs_cls, heredoc_cls, outputs_cls, risky, tamper_class(seg), classify_words(seg.words, seg, depth)])
+    if cls != "read" and _DELETES_SEEN == deletes_before:
+        _MAY_RELINK = True  # it may create or relink a path a delete in the same command names (ln -s ~ h && rm -rf h/*)
+    return cls
 
 
 def cwd_reaches_guard() -> bool:
@@ -1201,6 +1231,9 @@ def tamper_class(seg: Segment) -> str:
         or ((_CMD_REFERS or refers_to_guard(texts)) and any(may_reach_guard(t) for t in texts)))
     if opaque:
         _LOCK_BY_VARIABLE = True
+    if literal:
+        _LOCKED_FILES.extend(t for t in texts if names_runtime_folder(t) or names_guard_under_config(t)
+                             or is_guarded_name(t.rpartition("/")[2]))
     if literal or opaque:
         return "locked"
     if prog in ("ln", "cp", "mv", "rsync") and any(t.rstrip("/").endswith(".claude") for t in texts[1:]):
@@ -1320,6 +1353,27 @@ CREWOFF_OFF_FLAGS = CREWOFF_INFO_FLAGS | {"--local", "--session"}
 CREWOFF_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
+PREFS_VERBS = {"profile", "delegate", "delete"}
+PREFS_READ_WORDS = {"--json", "-h", "--help"}
+PREFS_SCOPES = {"--local", "--global"}
+
+
+def prefs_request_class(key: str, args, via_xargs: bool):
+    """`ccrew profile|delegate|delete` and `prefs.py profile|delegate|delete`: read only when every word after the verb
+    is --json, -h, --help, or one lone --local/--global (prefs.py then only prints, or stops with a usage error before
+    any write); anything else is change: a value, a value after `--`, `--global=VALUE`, a variable, an option before
+    the verb, an xargs feed. None when the call is not one of these. O(len(args))."""
+    if key not in ("ccrew", "ccrew.py", "prefs.py") or not args:
+        return None
+    verb_at = next((i for i, a in enumerate(args) if not a.startswith("-")), None)
+    if verb_at is None or args[verb_at] not in PREFS_VERBS:
+        return None
+    rest = args[verb_at + 1:]
+    read = (verb_at == 0 and not via_xargs and sum(a in PREFS_SCOPES for a in rest) <= 1
+            and all(a in PREFS_READ_WORDS or a in PREFS_SCOPES for a in rest))
+    return "read" if read else "change"
+
+
 def crewoff_request_class(key: str, args, via_xargs: bool):
     """The crew switch (`ccrew off|on`, crewoff.py). Turning the crew off only reduces what Claude does, so `off --session ID`
     and `off --local` are read. `on` (any scope) and any `--global` change what Claude may do or what every project sees:
@@ -1368,7 +1422,9 @@ def classify_words(words, seg: Segment, depth: int, floor: str = "read", via_xar
         floor = worst([floor, defined])  # a rebinding never hides the program's own class (eval payload, secrets)
     prog_token, args = words[0], words[1:]
     if has_expansion(prog_token):
-        return "locked" if {"decide", "approve"} <= set(args) else "destroy"  # `$P decide approve x`: maybe ccrew
+        # `$P decide approve x`: maybe ccrew; `$X -rf ~`, `$(printf rm) -rf ~`: maybe rm (hard limits; outside asks)
+        return worst(["locked" if {"decide", "approve"} <= set(args) else "destroy",
+                      delete_limit_class("rm", args, via_xargs, maybe=True)])
     prog = os.path.basename(prog_token) or prog_token
     key = prog.lower()
     at = script_index(args) if is_interpreter(key) else -1
@@ -1377,7 +1433,8 @@ def classify_words(words, seg: Segment, depth: int, floor: str = "read", via_xar
     if at >= 0 and os.path.basename(args[at]).lower() in SCRIPT_NAMES:
         prog_token, key, args = args[at], os.path.basename(args[at]).lower(), args[at + 1:]
     requests = [r for r in (mode_request_class(key, args, via_xargs), decide_request_class(key, args, via_xargs),
-                            crewoff_request_class(key, args, via_xargs)) if r is not None]
+                            crewoff_request_class(key, args, via_xargs), prefs_request_class(key, args, via_xargs))
+                if r is not None]
     requested = worst(requests) if requests else None
     if requested is not None and (requested != "read" or own_tool(prog_token)):
         return worst([floor, requested])
@@ -1414,22 +1471,109 @@ def classify_words(words, seg: Segment, depth: int, floor: str = "read", via_xar
     if key in WRAPPERS:
         value_opts, skip = WRAPPERS[key]
         rest = skip_options(args, value_opts)
-        rest = rest[skip:] if len(rest) >= skip else []
+        options = args[:len(args) - len(rest)]
+        # `sudo -iu root rm x`: a cluster that ends in an option taking a value also takes the next word; judge both
+        # readings and keep the worse, so the extra reading can only tighten
+        readings = [rest] + ([rest[1:]] if options and clustered_value(options[-1], value_opts) and rest else [])
+        readings = [r[skip:] for r in readings if len(r) >= skip]
         new_floor = floor
         if key in ("sudo", "doas", "pkexec"):
             new_floor = worst([floor, "change"])
         if key in ("xargs", "parallel"):
             new_floor = worst([floor, "unknown"])  # the arguments come from stdin, out of sight
-        if not rest:
+        readings = [r for r in readings if r]
+        if not readings:
             return new_floor
-        return classify_words(rest, seg, depth, new_floor, via_xargs or key in ("xargs", "parallel"))
+        moved = wrapper_changes_dir(key, options)
+        return worst(in_folder(moved, lambda: classify_words(r, seg, depth, new_floor, via_xargs or key in (
+            "xargs", "parallel"))) for r in readings)
     if key == "su":
         commands = option_values(args, ["-c", "--command"])
-        inner = [classify_bash(c, depth + 1) for c in commands]
+        login = any(a in ("-", "--login") or re.match(r"^-[A-Za-z]*l", a) for a in args)  # a login shell starts in ~user
+        inner = in_folder(login, lambda: [classify_bash(c, depth + 1) for c in commands])
         return worst([floor, "change"] + inner)
 
     direct = floor == "read" and not via_xargs and words == segment_command_words(seg)
-    return worst([floor, decide_named_class(classify_program(key, args, seg, depth, direct), key, args, seg)])
+    cls = worst([floor, decide_named_class(classify_program(key, args, seg, depth, direct), key, args, seg),
+                 delete_limit_class(key, args, via_xargs)])
+    if key in MULTI_CALL and args and not args[0].startswith("-"):
+        cls = worst([cls, classify_words(args, seg, depth + 1, floor, via_xargs)])  # `busybox rm -rf ~` runs the applet rm
+    return worst([cls, embedded_delete_class(key, args, seg, depth, via_xargs, cls)])
+
+
+MULTI_CALL = {"busybox", "toybox"}  # one binary, many programs: the first word names the program it runs
+NOT_RUNNING = {"read", "secret", "locked"}  # classes of programs the guard models as not running their arguments
+
+
+def embedded_delete_class(key: str, args, seg, depth: int, via_xargs: bool, cls: str) -> str:
+    """A program the guard does not model as harmless may run what follows (unshare, strace, chroot, systemd-run,
+    nsenter, firejail, bwrap, run0, ...): a delete-program word in its arguments gets the hard-limit check on the words
+    after it (protected operands lock, the rest outside the project asks). An unmodelled program's `-c`/`--command`
+    string (`sg users -c '...'`) is classified as shell text. Programs in the catalog are modelled (`echo rm -rf ~`,
+    `grep rm x`, `man rm` read; `git rm`, `docker rm` subcommands) and are not scanned. O(len(args)) plus the nested
+    classification."""
+    if cls in NOT_RUNNING or key in DELETE_PROGRAMS or lookup(key) is not None:
+        return "read"
+    classes = [classify_bash(c, depth + 1) for c in option_values(args, ["-c", "--command"])]
+    at = next((i for i, a in enumerate(args) if os.path.basename(a).lower() in DELETE_PROGRAMS), None)
+    if at is not None:  # destroy as well: strict denies `strace -f rm x` as it denies `rm x`
+        classes += ["destroy", delete_limit_class(os.path.basename(args[at]).lower(), args[at + 1:], via_xargs)]
+    words = [(i, a) for i, a in enumerate(args) if not a.startswith("-")]
+    unresolved = next((i for i, a in words if has_expansion(a)), None)
+    if unresolved is not None and args[unresolved + 1:unresolved + 2] and args[unresolved + 1].startswith("-"):
+        # G1: `strace "$X" -rf /` may run rm: an unresolved word followed by options is read as a program, and only
+        # the hard limits apply (`cp $f .` and `touch $f` have no options after the word and keep their class)
+        classes.append(delete_limit_class("rm", args[unresolved + 1:], via_xargs, maybe=True, hard_only=True))
+    known = next((i for i, a in words if not has_expansion(a) and modelled(a)), None)
+    if known is not None:  # G3/G4: `strace xargs rm -rf`, `strace find ~ -delete` follow the normal rules
+        classes.append(classify_words(args[known:], seg, depth + 1, via_xargs=via_xargs))
+    return worst(classes)
+
+
+def modelled(word: str) -> bool:
+    """A program word the classifier has rules for: a catalog program, a wrapper, a shell, a multi-call binary."""
+    name = os.path.basename(word).lower()
+    return bool(name) and (lookup(name) is not None or name in WRAPPERS or name in SHELLS or name in MULTI_CALL
+                           or name in ("env", "command", "eval", "su", "watch", "find", "fd", "fdfind"))
+SUDO_VALUE_CHARS = set("ughpCDrtUT")  # sudo short options that take a value (the rest of a cluster is that value)
+
+
+def wrapper_changes_dir(key: str, options) -> bool:
+    """True when a wrapper's options run the command in another folder: `sudo -D DIR`, `sudo --chdir=DIR`, `sudo -i`
+    (a login shell starts in the target user's home), and pkexec (it does not keep the folder unless --keep-cwd).
+    O(len(options))."""
+    if key == "pkexec":
+        return "--keep-cwd" not in options
+    if key != "sudo":
+        return False
+    for opt in options:
+        if opt in ("--chdir", "--login") or opt.startswith("--chdir="):
+            return True
+        if opt.startswith("-") and not opt.startswith("--"):
+            for ch in opt[1:]:
+                if ch in "Di":
+                    return True
+                if ch in SUDO_VALUE_CHARS:
+                    break  # `-uadmin`: the rest is the user name
+    return False
+
+
+def clustered_value(option: str, value_opts) -> bool:
+    """`-iu`, `-iC`: a short-option cluster whose last letter is an option that takes a value (the next word)."""
+    return len(option) > 2 and option[0] == "-" and option[1] != "-" and "-" + option[-1] in value_opts
+
+
+def in_folder(changed: bool, classify_rest):
+    """Run classify_rest with relative paths unknown when `changed` (env -C, sudo -D, find -execdir, su -): a relative
+    delete operand there cannot be resolved, so it is asked about. The flag is restored afterwards."""
+    global _CMD_CHANGES_DIR
+    if not changed:
+        return classify_rest()
+    saved, _CMD_CHANGES_DIR = _CMD_CHANGES_DIR, True
+    try:
+        return classify_rest()
+    finally:
+        _CMD_CHANGES_DIR = saved
 
 
 def decide_named_class(cls: str, key: str, args, seg: Segment) -> str:
@@ -1452,6 +1596,392 @@ def names_decide(key: str, args, heredocs) -> bool:
            for w, nxt in zip(words, words[1:] + [""])):
         return True  # `python3 -m decide`, `perl -Mdecide`, `python3 -m crewoff prompt`; as whole words, so `git commit -m "decide the plan"` is not it
     return NAMES_DECIDE.search(" ".join(words + list(heredocs))) is not None
+
+
+# Hard limits on deleting, in every mode and whatever `ccrew delete` says (Claude may switch that setting itself): a
+# delete program whose operand is a .git folder (any case or glob) or anything in one, the project root, a folder that
+# holds a .git entry, the home folder (also `~name`), the config folder and ~/.claude, a secret folder (~/.ssh, ...) or
+# anything in it, /, a folder above them, a glob that empties or can match one of those, or a secret file is locked.
+# Any other operand outside the project and the user's or managed additionalDirectories, or one the guard cannot resolve
+# (a variable, `~-`, find's `{}`, a relative path after `cd`/`env -C`/`sudo -D`/`-execdir`, an xargs feed, a path another
+# part of the same command may create or relink), is asked about, yolo included. Only direct delete programs (also
+# behind wrappers, busybox, and find -exec) are checked; code that deletes keeps its class.
+DELETE_PROGRAMS = {"rm", "rmdir", "unlink", "shred", "srm"}
+EMPTIES_FOLDER = re.compile(r"^[.*?]+$")  # a last part such as `*`, `.*`, or `*.*`: everything in the folder
+HOME_PREFIX = re.compile(r"^(~|\$HOME|\$\{HOME\})(?=/|$)")
+
+
+DELETE_WORD = re.compile(r"(?:^|[\s;&|(`{/\\])(?:rm|rmdir|unlink|shred|srm)(?=$|[\s;&|)`}])")
+DELETE_GROUP = re.compile(DELETE_WORD.pattern + r"\s[^;&|\n]*?[^\s$<>=;&|()]\((?!\))")  # rm ... @(.git), .gi(t)
+TILDE_WORD = re.compile(r"^~([^/]*)(.*)$", re.S)  # ~, ~/x, ~+, ~-, ~name, ~name/x
+FIND_PLACEHOLDER = re.compile(r"\{[/.]*\}")  # find -exec {}, fd's {}, {/}, {//}, {.}, {/.}: the paths come later
+HOME_SECRET_DIRS = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config/gh", ".config/gcloud", ".config/op")
+# Managed settings (code.claude.com/docs/en/managed-settings, 2026-12-22): managed-settings.json plus managed-settings.d/
+MANAGED_SETTINGS_DIRS = ("/etc/claude-code", "/Library/Application Support/ClaudeCode")
+MAX_MANAGED_DROPINS = 64  # managed-settings.d/*.json files read at most
+MAX_SETTINGS_BYTES = 1 << 20  # a settings file larger than 1 MiB is not read for additionalDirectories
+
+
+def reset_delete_state() -> None:
+    """Forget what the previous command noted (called at the start of each top-level command)."""
+    global _MAY_RELINK, _DELETES_SEEN, _DELETE_PATHS
+    _INSIDE_DELETES.clear()
+    _MAY_RELINK, _DELETES_SEEN, _DELETE_PATHS = False, 0, None
+
+
+def settle_deletes() -> None:
+    """H5: when another part of the command may create, move, or relink paths (in any order: lists, loops, pipes, and
+    background jobs reorder), a delete operand that looked inside the project may name a link made at run time: ask."""
+    if _MAY_RELINK and _INSIDE_DELETES:
+        _ASK_DELETE.extend(_INSIDE_DELETES)
+        _INSIDE_DELETES.clear()
+
+
+def delete_limit_class(key: str, args, via_xargs: bool, maybe: bool = False, hard_only: bool = False) -> str:
+    """locked when a delete program would remove a protected path (_HARD_LIMIT names it); read otherwise, after noting in
+    _ASK_DELETE what lies outside the project, cannot be resolved, or passes through a path part missing now (D5).
+    `maybe`: the program word is unresolved (`$X -rf ~`), so it may be rm; in-project operands then stay as they were
+    (no ask, no H5 bookkeeping). `hard_only`: only the hard limits apply (an unresolved word inside an unmodelled
+    launcher, G1). O(A * (P * D + D)) for A operands, P protected folders, and D path depth (the settings files are read
+    once per command)."""
+    global _DELETES_SEEN
+    if key not in DELETE_PROGRAMS:
+        return "read"
+    if not maybe:
+        _DELETES_SEEN += 1
+    if via_xargs and not hard_only:
+        _ASK_DELETE.append("arguments from xargs")
+    hits = []
+    for word in delete_operands(args):
+        target = delete_target(word)
+        if hard_limited(word, target):
+            hits.append(word)
+        elif hard_only:
+            continue
+        elif target is None or outside_roots(target) or outside_roots(real_target(word, target)):
+            _ASK_DELETE.append(word)  # E1: also when a link makes the real path leave the project (`link_out/*`)
+        elif maybe:
+            continue
+        elif missing_part(word, target):
+            _ASK_DELETE.append(word)  # created before the delete runs (another call, a background job): unknown now
+        else:
+            _INSIDE_DELETES.append(word)
+    _HARD_LIMIT.extend(hits)
+    return "locked" if hits else "read"
+
+
+def outside_roots(path: str) -> bool:
+    """True when `path` lies in none of the allowed roots (the project and the user's or managed additional
+    directories). O(R)."""
+    return not any(within(path, root) for root in delete_paths()[0])
+
+
+def real_target(word: str, target: str) -> str:
+    """The real path a delete reaches: for a glob, its literal head resolved; for `x/`, `x/.`, or `x/*`, x resolved (rm
+    follows the link); otherwise only the parent resolved, so `rm -rf link` (which removes the link) stays where it is.
+    O(D) stat calls."""
+    text = word.replace("\\", "/")
+    if has_glob(target):
+        parts = target.split("/")
+        at = next(i for i, p in enumerate(parts) if has_glob(p))
+        head = "/".join(parts[:at]) or "/"
+        return posixpath.join(os.path.realpath(head), *parts[at:])
+    if has_glob(text) or text.endswith("/") or text.endswith("/."):
+        return os.path.realpath(target)
+    return posixpath.join(os.path.realpath(posixpath.dirname(target) or "/"), posixpath.basename(target))
+
+
+def missing_part(word: str, target: str) -> bool:
+    """D5: True when the operand passes through a path part that does not exist now: the folder a glob expands in, the
+    parent of a plain name, or the name itself when a trailing `/` or `/.` follows it (rm then follows a link). A plain
+    missing last name is not counted: rm of a missing name is a no-op, and a link made there is removed, not followed.
+    O(D) stat calls."""
+    text = word.replace("\\", "/")
+    if has_glob(target):
+        parts = target.split("/")
+        head = "/".join(parts[:next(i for i, p in enumerate(parts) if has_glob(p))]) or "/"
+        return not os.path.exists(head)
+    if has_glob(text) or text.endswith("/") or text.endswith("/.") or text in (".", ".."):
+        return not os.path.exists(target)  # `h/*` (reduced to h), `h/`, `h/.`
+    return not os.path.exists(posixpath.dirname(target) or "/")
+
+
+def hard_limited(word: str, target) -> bool:
+    """A secret file, a .git folder (any case, any glob that matches it, or anything in it), a well-known variable or
+    everything in it, or a target that is or reaches a protected folder."""
+    if is_secret_path(word) or names_git(word) or empties_safe_var(word):
+        return True
+    if "[" in word and is_secret_path(fnmatch_pattern(word)):
+        return True  # `rm .[[:alpha:]]nv`: the POSIX class as a character range
+    if target is None:
+        return False
+    extra = tilde_user_home(word)
+    return glob_reaches_protected(target, extra) if has_glob(target) else protected_path(target, extra)
+
+
+def delete_operands(args) -> list:
+    """The operands of rm-like programs: words that are not options, and every word after `--`."""
+    if "--" in args:
+        at = args.index("--")
+        return [a for a in args[:at] if not a.startswith("-")] + list(args[at + 1:])
+    return [a for a in args if not a.startswith("-") or a == "-"]
+
+
+FD_EXEC_FLAGS = ("-x", "--exec", "-X", "--exec-batch")
+
+
+def find_start_limit(key: str, args, tails) -> str:
+    """A find or fd that runs a delete program: its search paths get the hard limits (a .git path, or a folder above a
+    protected one such as / or /home, whose matches can be that folder: locked; the matches themselves are asked about
+    through `{}`). fd appends each match when the command has no `{}` (`fd x /home -x rm -rf`): asked. An unresolved
+    exec program (`-x $X`, `-exec "$X"`) may be rm (G2), and `find -delete` deletes its matches itself (N1): both are
+    treated like a delete tail. A search path that is a protected folder other than the project root (`find ~ -delete`,
+    a nested repository) is locked too. O(len(args) * P)."""
+    deletes = [t for t in tails if t and (os.path.basename(t[0]).lower() in DELETE_PROGRAMS or has_expansion(t[0]))]
+    self_delete = key == "find" and "-delete" in args
+    if not deletes and not self_delete:
+        return "read"
+    if self_delete or any(not any(FIND_PLACEHOLDER.search(w) for w in t) for t in deletes):
+        _ASK_DELETE.append("the paths find or fd deletes")
+    if key == "find":
+        starts = args[:next((i for i, a in enumerate(args) if a[:1] in "-(!"), len(args))] or ["."]
+    else:
+        before = args[:next((i for i, a in enumerate(args) if a in FD_EXEC_FLAGS), len(args))]
+        starts = [a for a in before if not a.startswith("-")] + ["."]  # fd's pattern counts too (fail closed)
+    hits = [a for a in starts if names_git(a) or start_protected(delete_target(a))]
+    _HARD_LIMIT.extend(hits)
+    return "locked" if hits else "read"
+
+
+def start_protected(path) -> bool:
+    """A search path at or above a protected folder: above one (`/`, `/home`), or itself protected (home, config, a
+    secret folder or inside one, a folder holding .git), except the project root, which in-project cleanups search.
+    O(P * D)."""
+    if path is None or above_protected(path):
+        return path is not None
+    if has_glob(path):
+        return False
+    return protected_path(path) and os.path.realpath(path) != delete_paths()[0][0]
+
+
+def above_protected(path) -> bool:
+    """True when a protected or secret folder lies strictly inside `path` (as given or as the real path). O(P)."""
+    if path is None or has_glob(path):
+        return path is not None and glob_reaches_protected(path)
+    _, folders, secrets = delete_paths()[:3]
+    for candidate in {path, os.path.realpath(path)}:
+        low = candidate.casefold()
+        if any(root != low and within(root, low) for root in folders | secrets):
+            return True
+    return False
+
+
+POSIX_CLASS = re.compile(r"\[:([a-z]+):\]|\[=(.)=\]|\[\.(.)\.\]")
+POSIX_CLASS_CHARS = {"alpha": "a-zA-Z", "lower": "a-z", "upper": "A-Z", "digit": "0-9", "alnum": "a-zA-Z0-9",
+                     "xdigit": "0-9A-Fa-f", "word": "a-zA-Z0-9_", "blank": " \t", "space": " \t\n\r\f\v"}
+ANY_PRINTABLE = " -~"  # punct, graph, print, cntrl, and unknown classes: every printable ASCII character (fail closed)
+
+
+def fnmatch_pattern(part: str, fold: bool = True) -> str:
+    """A shell glob part as fnmatch reads it: POSIX classes inside brackets (`[[:alpha:]]`, `[[:lower:]]`) become
+    character ranges, `[=c=]` and `[.c.]` become c, and `[^` becomes `[!` (fnmatch knows neither). With `fold`, the
+    result is casefolded, so `[[:upper:]]` also matches lower case (case-insensitive file systems); a negated set
+    (`[!G]`) then inverts for lower case, so callers also match the case-kept form (D2-R). O(len(part))."""
+    def chars(m):
+        if m.group(1):
+            return POSIX_CLASS_CHARS.get(m.group(1), ANY_PRINTABLE)
+        return m.group(2) or m.group(3)
+    text = POSIX_CLASS.sub(chars, part).replace("[^", "[!")
+    return text.casefold() if fold else text
+
+
+def names_git(word: str) -> bool:
+    """A path part that is `.git` in any case (case-insensitive file systems), or a glob that can match it (`.gi?`,
+    `.[g]it`, `.[[:alpha:]]it`, `.[!G]it`, `*git`), matched case-kept and casefolded; a bare `*`, `.*`, `?` is judged by
+    the folder it empties instead. O(parts)."""
+    for part in word.replace("\\", "/").split("/"):
+        if part.casefold() == ".git":
+            return True
+        if has_glob(part) and not EMPTIES_FOLDER.match(part) and any(
+                fnmatch.fnmatchcase(".git", fnmatch_pattern(part, fold)) for fold in (False, True)):
+            return True
+    return False
+
+
+def empties_safe_var(word: str) -> bool:
+    """`rm -rf $PWD`, `$TMPDIR/`, `$PWD/*`, `$PWD/..`: a well-known variable (resolved to /safe-var.NAME., its value
+    unknown here) or everything in it. $HOME is also resolved to the real home folder (delete_target)."""
+    mark = SAFE_VAR_MARK.match(word)
+    if mark is None:
+        return False
+    last = word[mark.end():].rstrip("/")
+    return not last.strip("/") or (last.count("/") == 1 and EMPTIES_FOLDER.match(last.strip("/")) is not None)
+
+
+def home_dir() -> str:
+    return os.path.realpath(_ENV.get("HOME") or os.path.expanduser("~"))
+
+
+def user_home(name: str):
+    """The real home folder of a user name (`~name`), or None when the name is unknown or there is no user database."""
+    try:
+        import pwd
+        return os.path.realpath(pwd.getpwnam(name).pw_dir)
+    except (ImportError, KeyError, ValueError, OSError):
+        return None
+
+
+def os_user_home():
+    """The home folder of the user running the guard, whatever HOME says (None without a user database)."""
+    try:
+        import pwd
+        return os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, ValueError, OSError, AttributeError):
+        return None
+
+
+def tilde_user_home(word: str):
+    """For `~name` and `~name/...`: that user's home, which is then protected like the own home folder."""
+    m = TILDE_WORD.match(word.replace("\\", "/"))
+    return user_home(m.group(1)) if m and m.group(1) not in ("", "+", "-") else None
+
+
+def expand_tilde(text: str):
+    """Bash's tilde prefixes: ~ and ~/x (home), ~+ (the working folder, unknown after cd), ~- (the previous folder:
+    unknown), ~name (that user's home, unknown when the user is unknown). None when the guard cannot know it."""
+    m = TILDE_WORD.match(text)
+    name, rest = m.group(1), m.group(2)
+    if name == "":
+        return home_dir() + rest
+    if name == "+":
+        return None if _CMD_CHANGES_DIR else (_CWD or os.getcwd()) + rest
+    if name == "-":
+        return None
+    base = user_home(name)
+    return None if base is None else base + rest
+
+
+def delete_target(word: str):
+    """The absolute, normalised path an operand names (for a glob that empties a folder, that folder), or None when the
+    guard cannot know it: a variable other than HOME, a command substitution, find's `{}`, `~-`, an unknown `~name`, or
+    a relative path after `cd`, `env -C`, `sudo -D`, or `find -execdir`. O(len(word))."""
+    text = word.replace("\\", "/")
+    if FIND_PLACEHOLDER.search(text):
+        return None
+    mark = SAFE_VAR_MARK.match(text)
+    if mark is not None and mark.group(1) == "HOME":
+        text = home_dir() + text[mark.end():]
+    elif text.startswith("~"):
+        text = expand_tilde(text)
+        if text is None:
+            return None
+    else:
+        text = HOME_PREFIX.sub(lambda m: home_dir(), text)  # `$HOME` left unresolved (the command can reassign it)
+    if has_expansion(text) or SUBST in text or PSUBST in text or SAFE_VAR_VALUE in text:
+        return None
+    if not text.startswith("/"):
+        if _CMD_CHANGES_DIR:
+            return None
+        text = posixpath.join(_CWD or os.getcwd(), text)
+    text = posixpath.normpath(text)
+    if has_glob(text) and EMPTIES_FOLDER.match(posixpath.basename(text)):
+        text = posixpath.dirname(text)
+    return text
+
+
+def protected_path(path: str, extra=None) -> bool:
+    """True for /, the home folder, the config folder (and ~/.claude), the project root, a secret folder (~/.ssh, ...),
+    a folder above any of them, anything inside a secret folder, a .git folder or anything in it, and a folder that holds
+    a .git entry (a repository): as given or as the real path, compared case-insensitively. O(P * D) plus D stat calls."""
+    _, folders, secrets = delete_paths()[:3]
+    folders = folders | ({extra.casefold()} if extra else set())
+    for candidate in {path, os.path.realpath(path)}:
+        low = candidate.casefold()
+        if any(within(root, low) for root in folders) or any(within(low, secret) for secret in secrets):
+            return True
+        if names_git(candidate) or os.path.lexists(os.path.join(candidate, ".git")):
+            return True
+    return False
+
+
+def glob_reaches_protected(pattern: str, extra=None) -> bool:
+    """A glob that can match a protected folder or a folder above one (`/ho*/me`, `/home/m?`), or anything inside a
+    secret folder (`~/.ss?/id*`), matched part by part, case-insensitively; also with the real path of its literal
+    head. Matched twice (D2-R): the case-kept pattern against the paths as they are, and the casefolded pattern against
+    the casefolded paths, so a negated set (`[!A-Z]`) keeps its meaning. O(P * D) fnmatch calls."""
+    _, _, _, raw_folders, raw_secrets = delete_paths()
+    raw_folders = raw_folders | ({extra} if extra else set())
+    parts = pattern.split("/")[1:]
+    head = next(i for i, part in enumerate(parts) if has_glob(part))
+    real = os.path.realpath("/" + "/".join(parts[:head])).split("/")[1:] if head else []
+    for candidate in {tuple(parts), tuple([p for p in real if p] + parts[head:])}:
+        for fold in (False, True):
+            pats = [fnmatch_pattern(p, fold) for p in candidate]
+            for root in raw_folders | raw_secrets:
+                names = (root.casefold() if fold else root).split("/")[1:] if root != "/" else []
+                inside = root in raw_secrets
+                if (len(pats) <= len(names) or inside) and all(
+                        fnmatch.fnmatchcase(n, p) for n, p in zip(names, pats)):
+                    return True
+    return False
+
+
+def within(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def delete_paths():
+    """(allowed roots, protected folders, secret folders) for this command, computed once. Allowed: the project root and
+    the additionalDirectories of the user's and managed settings. Protected (casefolded real paths): /, the home folder
+    (HOME and the OS user's), the config folder and every ~/.claude, the project root. Secret: HOME_SECRET_DIRS."""
+    global _DELETE_PATHS
+    if _DELETE_PATHS is None:
+        project = os.path.realpath(_ENV.get("CLAUDE_PROJECT_DIR") or project_key(_ENV, _CWD))
+        homes = {h for h in (home_dir(), os_user_home()) if h}
+        configs = {os.path.realpath(config_dir(_ENV))} | {os.path.realpath(os.path.join(h, ".claude")) for h in homes}
+        raw_folders = homes | configs | {"/", project}
+        raw_secrets = {os.path.realpath(os.path.join(h, d)) for h in homes for d in HOME_SECRET_DIRS}
+        _DELETE_PATHS = ([project] + additional_directories(project), {p.casefold() for p in raw_folders},
+                         {p.casefold() for p in raw_secrets}, raw_folders, raw_secrets)
+    return _DELETE_PATHS
+
+
+def settings_sources() -> list:
+    """The settings files that may widen where deletes are allowed: the user's settings.json and the managed settings
+    (managed-settings.json and up to MAX_MANAGED_DROPINS managed-settings.d/*.json). A project's .claude/settings.json and
+    settings.local.json can only narrow what the user allows, so they never widen it (a cloned repository, or Claude
+    writing its local file, cannot turn the outside-project ask off). O(MAX_MANAGED_DROPINS)."""
+    paths = [config_dir(_ENV) / "settings.json"]
+    for folder in MANAGED_SETTINGS_DIRS:
+        paths.append(Path(folder) / "managed-settings.json")
+        try:
+            with os.scandir(Path(folder) / "managed-settings.d") as entries:
+                names = sorted(e.name for e in entries if e.name.endswith(".json"))[:MAX_MANAGED_DROPINS]
+        except OSError:
+            continue
+        paths += [Path(folder) / "managed-settings.d" / name for name in names]
+    return paths
+
+
+def additional_directories(project: str) -> list:
+    """permissions.additionalDirectories of settings_sources(), as real paths (relative ones from the project); an entry
+    that cannot be a path (a NUL byte, not a string) is ignored. O(F + E) for F files and E entries."""
+    roots = []
+    for path in settings_sources():
+        try:
+            if path.stat().st_size > MAX_SETTINGS_BYTES:
+                continue
+            extra = json.loads(path.read_text(encoding="utf-8-sig")).get("permissions", {}).get("additionalDirectories")
+        except (OSError, ValueError, AttributeError):
+            continue
+        for item in extra if isinstance(extra, list) else []:
+            if not isinstance(item, str) or not item:
+                continue
+            try:
+                roots.append(os.path.realpath(os.path.join(project, HOME_PREFIX.sub(lambda m: home_dir(), item))))
+            except (ValueError, OSError):
+                continue  # `"a\u0000b"`: realpath refuses an embedded NUL
+    return roots
 
 
 # The zsh and bash tables that say what a command word runs. Rule T: a word, or a parameter expansion, that holds a
@@ -1616,10 +2146,35 @@ def classify_parallel(args, seg, depth, floor):
     return worst(classes)
 
 
+ENV_VALUE_OPTS = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
+
+
 def classify_env(args, seg, depth, floor, via_xargs):
-    i, split_words = 0, []
+    """env's command, read twice when a short-option cluster ends in a value option (`env -iC / rm -rf home`): once as
+    before and once with the cluster taking the next word; the worse class counts, so the second reading only tightens."""
+    readings = {env_reading(args, False), env_reading(args, True)}
+    return worst(env_command_class(list(words), chdir, seg, depth, floor, via_xargs) for words, chdir in readings)
+
+
+def env_command_class(assignments, chdir: bool, seg, depth, floor, via_xargs) -> str:
+    rest = drop_assignments(assignments)
+    if not rest:
+        return "secret"  # env with no command prints the environment
+    prefix = assignments[:len(assignments) - len(rest)]
+    risky = assignment_class(prefix, depth) if prefix else "read"
+    return worst([risky, in_folder(chdir, lambda: classify_words(rest, seg, depth, floor, via_xargs))])
+
+
+def env_reading(args, clusters_take_value: bool):
+    """(the words after env's options, with -S split; whether -C/--chdir moves the command). O(len(args))."""
+    i, split_words, chdir = 0, [], False
     while i < len(args):
         a = args[i]
+        chdir = chdir or a == "--chdir" or a.startswith("--chdir=") or re.match(r"^-[A-Za-z0-9]*C", a) is not None
+        if clusters_take_value and clustered_value(a, ENV_VALUE_OPTS) and i + 1 < len(args):
+            split_words = shlex.split(args[i + 1]) if a.endswith("S") else split_words
+            i += 2
+            continue
         if a in ("-S", "--split-string") and i + 1 < len(args):
             split_words = shlex.split(args[i + 1])
             i += 2
@@ -1635,13 +2190,7 @@ def classify_env(args, seg, depth, floor, via_xargs):
             i += 1
             continue
         break
-    assignments = split_words + args[i:]
-    rest = drop_assignments(assignments)
-    if not rest:
-        return "secret"  # env with no command prints the environment
-    prefix = assignments[:len(assignments) - len(rest)]
-    risky = assignment_class(prefix, depth) if prefix else "read"
-    return worst([risky, classify_words(rest, seg, depth, floor, via_xargs)])
+    return tuple(split_words + list(args[i:])), chdir
 
 
 GREPS = {"grep", "egrep", "fgrep", "rg", "ag", "zgrep"}
@@ -1710,7 +2259,10 @@ def classify_program(key: str, args, seg: Segment, depth: int, direct: bool = Fa
             classes.append("change")  # --output=PATH writes any text to any path: a guarded one is caught by its name
     if key in ("find", "fd", "fdfind"):
         tails = exec_tails(key, args)
-        classes += [classify_words(tail, seg, depth + 1) for tail in tails] + (["unknown"] if tails else [])
+        elsewhere = any(a in ("-execdir", "-okdir", "--base-directory") or a.startswith("--base-directory=") for a in args)
+        classes += in_folder(elsewhere, lambda: [classify_words(tail, seg, depth + 1) for tail in tails])
+        classes += ["unknown"] if tails else []
+        classes.append(find_start_limit(key, args, tails))
     if key == "ssh":
         classes.append(classify_ssh(args, depth))
     if key in ("docker", "podman", "nerdctl", "docker-compose", "podman-compose", "kubectl", "oc", "op") and "--" in args:
@@ -2492,7 +3044,10 @@ def edit_class(path) -> str:
         real = None
     if real and real != str(path):
         classes.append(path_edit_class(real))
-    return worst(classes)
+    cls = worst(classes)
+    if cls == "locked":
+        _LOCKED_FILES.append(str(path))
+    return cls
 
 
 def path_edit_class(path) -> str:
@@ -2673,10 +3228,28 @@ def reason_text(mode: str, source: str, cls: str, decision: str) -> str:
         return ("crew-guard: this command names claude-crew's config or runtime through a variable, a glob, or an expansion "
                 "the guard cannot resolve, so it is blocked in every mode. Write the value literally (the real path of the "
                 "file) and it is judged by what it is.")
+    if cls == "locked" and _HARD_LIMIT:
+        return (f"crew-guard: deleting {shown_names(_HARD_LIMIT)} is a hard limit, blocked in every mode and whatever "
+                "`ccrew delete` says: a .git folder (any spelling or glob), the project root, a folder holding a "
+                "repository, the home folder, the config folder, ~/.ssh and other secret folders, /, a folder above "
+                "them, and secret files are never deleted by Claude. Do not work around it; if it really must go, the "
+                "user does it.")
+    if cls == "locked" and _LOCKED_FILES:
+        decision_file = any(str(n).rstrip("/").rpartition("/")[2] in DECISION_FILES for n in _LOCKED_FILES)
+        return (f"crew-guard: this call may change claude-crew's own files ({shown_names(_LOCKED_FILES)}), which is "
+                "blocked in every mode. To read them, use `cat`, `ls`, `grep`, or the Read tool (a program that can also "
+                "write, such as `sed`, `find`, or an interpreter, counts as a change); to change them, use the `ccrew` "
+                "commands (`ccrew mode`, `ccrew decide`, `ccrew profile`, `ccrew delegate`, `ccrew delete`, "
+                "`ccrew update`)" + ("; only the user can add a standing approval, by typing `! ccrew decide approve "
+                                     "\"<text>\" --local|--global`." if decision_file else "."))
     if cls == "locked":
         return ("crew-guard: only the user can add a standing approval, in every mode. Do not work around it or write the "
                 "decision files yourself; the user adds one by typing `! ccrew decide approve \"<text>\" --local|--global`. "
                 "The same holds for turning the crew on or off for every project: `! ccrew on|off --global`.")
+    if decision == "ask" and _ASK_DELETE:
+        return (f"crew-guard: {mode} mode ({where}) asks before deleting outside the project and its additional "
+                f"directories, or a path it cannot resolve before the command runs ({shown_names(_ASK_DELETE)}); "
+                "this holds in every mode.")
     if decision == "deny":
         return (f"crew-guard: {mode} mode ({where}) blocks this {cls} operation. Do not work around it; "
                 f"only the user can change the mode, with `ccrew mode <strict|ask|yolo> --local|--global`. "
@@ -2684,6 +3257,23 @@ def reason_text(mode: str, source: str, cls: str, decision: str) -> str:
     if decision == "ask":
         return f"crew-guard: {mode} mode ({where}) asks before this {cls} operation."
     return f"crew-guard: {mode} mode ({where}) allows this {cls} operation."
+
+
+def shown_names(names, limit: int = 3) -> str:
+    """Up to `limit` distinct names, one line each without control characters, and how many more."""
+    clean = (re.sub(r"[\x00-\x1f\x7f]+", " ", shown_word(str(n))) for n in names)
+    unique = list(dict.fromkeys(n if len(n) <= 120 else "\u2026" + n[-119:] for n in clean))  # a path's end names it
+    return ", ".join(unique[:limit]) + (f" and {len(unique) - limit} more" if len(unique) > limit else "")
+
+
+def shown_word(word: str) -> str:
+    """A word as the user typed it: the guard's placeholders back to `${NAME}`, `$(...)`, `<(...)`. O(len(word))."""
+    return SAFE_VAR_MARK.sub(lambda m: "${" + m.group(1) + "}", word).replace(SUBST, "$(...)").replace(PSUBST, "<(...)")
+
+
+def with_delete_floor(decision):
+    """A delete outside the project is asked about in every mode: an allow (or no decision) becomes ask."""
+    return "ask" if _ASK_DELETE and decision in (None, "allow") else decision
 
 
 def output(decision, reason, context=None) -> str:
@@ -2706,6 +3296,9 @@ def run(stdin_text: str, env: dict):
     global _CURRENT_MODE, _CWD, _LOCK_BY_VARIABLE
     try:
         _LOCK_BY_VARIABLE = False
+        for found in (_LOCKED_FILES, _HARD_LIMIT, _ASK_DELETE):
+            found.clear()
+        reset_delete_state()
         cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else env.get("PWD", "")
         mode, source, warning, note = resolve_all(env, cwd)
         _CURRENT_MODE = mode
@@ -2716,7 +3309,7 @@ def run(stdin_text: str, env: dict):
         if runaway:
             return output("deny", runaway, warning), 0
         cls = classify(data.get("tool_name"), data.get("tool_input"))
-        decision = decide(mode, cls, data.get("permission_mode"))
+        decision = with_delete_floor(decide(mode, cls, data.get("permission_mode")))
         if decision is None and not warning:
             return "", 0
         return output(decision, reason_for(mode, source, cls, decision, note) if decision else None, warning), 0

@@ -12,7 +12,7 @@ description: Move or delete Claude Code sessions between project folders with a 
 - Always run the command with `--dry-run` first and show the plan. Apply only after the user answers an explicit yes to that plan. A request to move or delete is not that yes.
 - A live session (open in another terminal or running in the background) is stopped by the tool before the change: SIGTERM, then SIGKILL after 5 s, with its child processes. The dry run lists it as `stop`; name it in the confirmation. Unsaved work in that session ends with it. A live session whose process cannot be verified (macOS, Windows, an old record) is refused (exit 3): ask the user to close it.
 - The session running the command is never stopped (exit 3; skipped with `--all`). To move it, the user runs the built-in `/cd <path>` in it.
-- Never edit files under the config directory by hand and never run `rm`; the tool writes a backup first and moves deleted files to `<config>/trash/`.
+- Never edit files under the config directory by hand and never run `rm`; the tool writes a backup first and moves deleted files to `<config>/trash/`. With the delete mode permanent (`ccrew delete`), the tool itself removes a delete's files, its trash batch, and its backup once it succeeded; a move keeps its backup until every moved file is verified, then removes it. There is then no restore command to report.
 - Never touch `~/.claude.json`.
 - After applying, report the backup path and the restore command exactly as the tool printed them.
 - Prefer `ccrew sessions …` when `ccrew` is on PATH; it is the same tool. Delete for good (`--purge`: no backup, no trash) only when the user asked for exactly that.
@@ -40,9 +40,9 @@ Exit codes: 0 ok, 2 usage, 3 refused (the session running the command, a live se
 3. **Check the target** for a move: it must be an existing folder different from the source. If not, say so and ask again.
    **Check where the session worked** (read-only): `grep -o '"cwd":"[^"]*"' <config>/projects/<encoded source>/<id>.jsonl | sort | uniq -c`. When the source is a parent folder (for example `~/Developer/personal`) and the work sits in a subfolder that moves too, add `--map <source>/<sub>=<its new folder>` for each such subfolder; otherwise its paths become `<target>/<sub>/...`.
 4. **Dry run.** Run the command with `--dry-run` and show the plan: sessions, live sessions to stop, files moved or trashed, how many lines are rewritten, skipped or refused sessions. If the exit code is not 0, report the message and stop.
-5. **Confirm.** Ask a yes/no question that names the action, the sessions, the folders, and any live session that will be stopped. Anything but an explicit yes ends the procedure with no change.
+5. **Confirm.** Ask a yes/no question that names the action, the sessions, the folders, and any live session that will be stopped. With the delete mode permanent, say that a delete cannot be undone (no trash, no backup kept). Anything but an explicit yes ends the procedure with no change.
 6. **Apply.** Run the same command without `--dry-run`. On exit 5 the tool has already rolled back; report that and the error.
-7. **Report.** State what changed, then give the backup path and the restore command. For a move, add: open the target folder and resume there (`claude --resume`). Relay every `Note:` line: a background session must get `/cd <target>` once after it is resumed, because Claude Code's daemon keeps its old folder. For the session running the command, add: use `/cd <path>` in it.
+7. **Report.** State what changed, then give the backup path and the restore command, or relay the tool's note that none was kept (delete mode permanent). For a move, add: open the target folder and resume there (`claude --resume`). Relay every `Note:` line: a background session must get `/cd <target>` once after it is resumed, because Claude Code's daemon keeps its old folder. For the session running the command, add: use `/cd <path>` in it.
 8. **Re-run is safe.** Repeating a finished move or delete prints "already ..." and changes nothing.
 
 ## What the tool changes
@@ -56,11 +56,13 @@ Exit codes: 0 ok, 2 usage, 3 refused (the session running the command, a live se
 | `file-history`, `session-env`, `tasks`, `security` entries of the session | left in place (keyed by id) | moved to trash |
 | Project `memory/` folder | never moved | never touched |
 
+With the delete mode permanent, "moved to trash" reads "removed for good", and the backup is removed once the operation succeeded (a move's once every moved file is verified).
+
 ## Quality checklist
 - [ ] Source (and target for a move) came from the user, not from a guess.
 - [ ] Every id came from `list` output.
 - [ ] A dry-run plan was shown and an explicit yes was received before the real run.
-- [ ] The backup path and restore command were reported.
+- [ ] The backup path and restore command were reported, or, in delete mode permanent, that none was kept.
 - [ ] Live sessions to stop were named in the confirmation; the session running the command was not touched, and `/cd` was mentioned for it.
 
 ## Pitfalls

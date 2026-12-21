@@ -8,7 +8,8 @@
 
 Claude Code keeps sessions per project folder (<config>/projects/<encoded folder>/), so a session started in
 folder A is not listed when you resume in folder B. `move` relocates sessions and rewrites the project path
-inside them; `delete` moves every artifact of a session to <config>/trash/<stamp>/ (nothing is removed).
+inside them; `delete` moves every artifact of a session to <config>/trash/<stamp>/ (nothing is removed), or, with
+`ccrew delete permanent` in effect (prefs.py), removes it for good: no trash batch and no backup are kept.
 `--map OLD=NEW` (repeatable) rewrites a further folder: for a session whose project folder is a parent of the
 folder that actually moved, or that worked in several folders. The longest matching prefix wins, so
 `--from ~/p --to ~/n --map ~/p/app=~/n` sends ~/p/app/x to ~/n/x and ~/p/notes to ~/n/notes.
@@ -23,7 +24,9 @@ own ancestor) is never stopped: refused, or skipped with --all. --dry-run lists 
 Before any change a tar.gz of every file the operation touches is written to
 <config>/backups/sessions-<YYYYMMDD-HHMMSS+HHMM>.tar.gz and the restore command is printed. If a step fails, the
 operation is rolled back from that backup. Writes are atomic (temp file + os.replace). --dry-run prints the exact
-plan and writes nothing. Re-running a finished move or delete is a no-op.
+plan and writes nothing. Re-running a finished move or delete is a no-op (a permanent delete reports the ids as not
+found). With the delete mode permanent the backup still guards the operation and is removed once it succeeded (for a
+move, once every moved file is verified at its new place), and so are the trash batch and a restore's undo backup.
 
 Exit codes: 0 ok, 2 usage, 3 refused (the current session, a live session that did not stop, or already present
 in the target, or a live session whose process cannot be verified), 4 not found, 5 I/O error.
@@ -1207,6 +1210,65 @@ def report(plan: Plan, dry_run: bool, as_json: bool, backup: Optional[Path], tra
         print("Nothing to do.")
 
 
+def prefs_module():
+    """prefs.py next to this file, or None when it is missing or broken (then the delete mode is trash). It owns the only
+    code that removes anything for good; this module itself never deletes."""
+    try:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import prefs  # noqa: E402
+        return prefs
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def delete_mode() -> str:
+    """`ccrew delete` in effect for the working folder; trash when prefs.py is missing (the safe side)."""
+    prefs = prefs_module()
+    return prefs.delete_mode(dict(os.environ), os.getcwd()) if prefs else "trash"
+
+
+def moved_intact(plan: Plan) -> bool:
+    """True when every moved file is at its destination and gone from its source. O(steps)."""
+    return all(s.dest is not None and os.path.lexists(s.dest) and not os.path.lexists(s.path)
+               for s in plan.steps if s.kind == MOVE)
+
+
+def discard_for_good(path: Optional[Path]) -> Optional[str]:
+    """Remove a path through prefs.py. None when it worked or there was nothing to remove, else the reason it did not."""
+    prefs = prefs_module()
+    if prefs is None:
+        return "prefs.py is not available"
+    try:
+        prefs.discard(path)
+    except OSError as exc:
+        return str(exc)
+    return None
+
+
+def drop_leftovers(trash: Optional[Path], backup: Path) -> Tuple[Optional[Path], Optional[Path], Optional[str]]:
+    """Remove an operation's trash batch, then its backup, for good. Returns (trash left, backup left, problem or None);
+    the backup, the way back, stays while the batch does. O(entries)."""
+    problem = discard_for_good(trash)
+    if problem:
+        return trash, backup, problem
+    problem = discard_for_good(backup)
+    return None, (backup if problem else None), problem
+
+
+def finish_permanent(plan: Plan, backup: Path, trash: Optional[Path]) -> Tuple[Optional[Path], Optional[Path]]:
+    """Delete mode permanent: remove the backup and the trash batch of a finished operation, unless a move cannot be
+    verified or a removal fails (then they stay, with a note). Returns (backup, trash) left."""
+    if plan.op == "move" and not moved_intact(plan):
+        plan.notes.append("delete mode is permanent, but the move could not be verified, so its backup is kept")
+        return backup, trash
+    trash, backup_left, problem = drop_leftovers(trash, backup)
+    plan.notes.append(f"delete mode is permanent, but removing the backup and the trash batch failed ({problem}); "
+                      "they stay" if problem else "delete mode is permanent: no backup and no trash batch were kept")
+    return backup_left, trash
+
+
 def run_plan(plan: Plan, dry_run: bool, as_json: bool) -> int:
     if dry_run or not plan.ids:
         for step in plan.steps:
@@ -1215,6 +1277,8 @@ def run_plan(plan: Plan, dry_run: bool, as_json: bool) -> int:
         report(plan, dry_run, as_json, None, None)
         return EXIT_OK
     backup, trash = execute(plan, file_stamp())
+    if delete_mode() == "permanent":
+        backup, trash = finish_permanent(plan, backup, trash)
     report(plan, False, as_json, backup, trash)
     return EXIT_OK
 
@@ -1320,11 +1384,18 @@ def cmd_restore(ns: argparse.Namespace) -> int:
     stamp = file_stamp()
     undo = write_backup(config, "restore", manifest.get("sessions", []), clobbered + overwritten,
                         [p for p in files if p not in overwritten], stamp)
+    workspace = Workspace(config, stamp)
     try:
-        apply_archive(config, archive, Workspace(config, stamp))
+        apply_archive(config, archive, workspace)
     except Exception as exc:
         raise SessionsError(f"I/O error during restore: {exc}; undo with {_restore_command(undo)}", EXIT_IO)
-    if not ns.json:
+    if delete_mode() == "permanent":
+        problem = drop_leftovers(workspace.used_trash(), undo)[2]
+        if not ns.json:
+            print("Restored. Delete mode is permanent: " + (
+                f"removing the undo backup and the trash batch failed ({problem}); undo with {_restore_command(undo)}"
+                if problem else "no undo backup and no trash batch were kept."))
+    elif not ns.json:
         print(f"Restored. Undo this restore: {_restore_command(undo)}")
     return EXIT_OK
 
@@ -1360,7 +1431,7 @@ def _move_parser() -> argparse.ArgumentParser:
 
 
 def _delete_parser() -> argparse.ArgumentParser:
-    p = _parser("delete", "Move sessions and everything keyed by them to the trash.")
+    p = _parser("delete", "Move sessions and everything keyed by them to the trash (delete mode permanent: remove them).")
     p.add_argument("ids", nargs="+", help="session ids (see `list`)")
     p.add_argument("--from", dest="source", required=True, help="project folder of the sessions")
     _flags(p)

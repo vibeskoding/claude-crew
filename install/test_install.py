@@ -229,11 +229,13 @@ class FreshInstall(Base):
         self.assertTrue(table)
         self.assertTrue(table | {"operating-principles", "orchestration"} <= skills)
         self.assertEqual(len(skills), out["skills"])
-        # B1: no installed file names the plugin prefix: agents, skills, settings, root CLAUDE.md and CLAUDE.local.md
+        # B1: no installed file names the plugin prefix: agents, skills, settings, root CLAUDE.md and CLAUDE.local.md.
+        # The one exception is the profile hook's script, which must recognise a plugin-installed agent's name.
         checked = []
         for path in sorted(self.proj.rglob("*")):
             if path.is_file() and path.relative_to(self.proj).parts[0] != "trash":
-                self.assertNotIn(b"agent-crew:", path.read_bytes(), path)
+                if path.relative_to(self.proj).as_posix() != ".claude/claude-crew/prefs.py":
+                    self.assertNotIn(b"agent-crew:", path.read_bytes(), path)
                 checked.append(path.relative_to(self.proj).as_posix())
         self.assertTrue({"CLAUDE.md", "CLAUDE.local.md", ".gitignore", ".claude/settings.json"} <= set(checked))
         self.assertTrue((self.proj / "CLAUDE.md").read_text().startswith("<!-- claude-crew:begin"))
@@ -1178,7 +1180,7 @@ class Guard(Base):
 
     def test_user_hooks_are_kept_and_an_old_guard_entry_is_replaced(self):
         mine = {"type": "command", "command": "my-linter.sh"}
-        old_guard = {"type": "command", "command": 'python3 "/old/place/crew_guard.py"'}
+        old_guard = {"type": "command", "command": 'python3 "/old/place/claude-crew/crew_guard.py"'}
         self.write(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [
             {"matcher": "Bash", "hooks": [mine, old_guard]}, {"matcher": "Edit", "hooks": [old_guard]}],
             "PostToolUse": [{"matcher": "*", "hooks": [mine]}]}}))
@@ -1186,7 +1188,7 @@ class Guard(Base):
         self.assertEqual(code, 0)
         hooks = self.settings()["hooks"]
         self.assertEqual(hooks["PreToolUse"][0], {"matcher": "Bash", "hooks": [mine]})
-        self.assertEqual(len(hooks["PreToolUse"]), 4)  # the empty Edit group is gone; the guard, the ask gate, and the crew gate are added once
+        self.assertEqual(len(hooks["PreToolUse"]), 5)  # the empty Edit group is gone; the guard, ask gate, crew gate, and profile hook are added once
         self.assertEqual(len(guard_entries(self.settings())), 1)
         self.assertEqual(hooks["PostToolUse"][0], {"matcher": "*", "hooks": [mine]})  # the user's hook first, then
         self.assertEqual([e["matcher"] for e in hooks["PostToolUse"]], ["*", "Agent|Task"])  # the agent watchdog
@@ -1428,7 +1430,7 @@ class AgentWatchStopHook(Base):
 
     def test_the_users_own_hooks_stay_and_an_old_watchdog_entry_is_replaced_not_duplicated(self):
         mine = {"matcher": "Explore", "hooks": [{"type": "command", "command": "notify.sh"}]}
-        old = {"hooks": [{"type": "command", "command": 'python3 "/old/place/agent_watch.py" subagent-stop'},
+        old = {"hooks": [{"type": "command", "command": 'python3 "/old/place/claude-crew/agent_watch.py" subagent-stop'},
                          {"type": "command", "command": "cleanup.sh"}]}
         self.write(".claude/settings.json", json.dumps({"hooks": {"SubagentStop": [mine, old]}}))
         self.run_cli("--mode", "combine", "--profile", "minimal")
@@ -1784,7 +1786,7 @@ class DecideHook(Base):
         for entry in settings["hooks"]["SessionStart"]:
             for hook in entry["hooks"]:
                 if "decide.py" in hook["command"]:
-                    hook["command"] = 'python3 "/old/place/decide.py" hook'
+                    hook["command"] = 'python3 "/old/place/claude-crew/decide.py" hook'
         path.write_text(json.dumps(settings))
         for _ in range(2):
             self.run_cli("--auto-update", "auto")
@@ -1808,7 +1810,7 @@ class DecideHook(Base):
 
     def test_a_stale_decide_command_in_a_shared_entry_is_replaced_and_the_users_hook_kept(self):
         mine = {"type": "command", "command": "my-start.sh"}
-        old = {"type": "command", "command": 'python3 "/old/decide.py" hook'}
+        old = {"type": "command", "command": 'python3 "/old/claude-crew/decide.py" hook'}
         self.write(".claude/settings.json", json.dumps({"hooks": {"SessionStart": [{"hooks": [mine, old]}]}}))
         self.run_cli("--mode", "combine", "--profile", "minimal")
         self.assertEqual(self.starts()[0], mine)
@@ -1854,7 +1856,7 @@ class DecideHook(Base):
 
     def test_the_users_own_pre_tool_use_hooks_stay_and_a_stale_ask_gate_is_repaired(self):
         mine = {"matcher": "Bash", "hooks": [{"type": "command", "command": "audit.sh"}]}
-        stale = {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": 'python3 "/old/decide.py" ask-gate'}]}
+        stale = {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": 'python3 "/old/claude-crew/decide.py" ask-gate'}]}
         self.write(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [mine, stale]}}))
         self.run_cli("--mode", "combine", "--profile", "minimal")
         entries = self.pre_tool_use()
@@ -2000,10 +2002,10 @@ class CrewSwitchHooks(Base):
 
     def test_an_update_repairs_a_stale_command_without_duplicating_and_keeps_the_users_hooks(self):
         mine = {"type": "command", "command": "my-hook.sh"}
-        stale = {"type": "command", "command": 'python3 "/old/place/crewoff.py" gate'}
+        stale = {"type": "command", "command": 'python3 "/old/place/claude-crew/crewoff.py" gate'}
         self.write(".claude/settings.json", json.dumps({"hooks": {
             "PreToolUse": [{"matcher": "Skill", "hooks": [mine, stale]}],
-            "UserPromptSubmit": [{"hooks": [mine, dict(stale, command='python3 "/old/crewoff.py" prompt')]}]}}))
+            "UserPromptSubmit": [{"hooks": [mine, dict(stale, command='python3 "/old/claude-crew/crewoff.py" prompt')]}]}}))
         for _ in range(2):
             self.run_cli("--mode", "combine", "--profile", "minimal")
             self.assertEqual([c for _, c, _ in self.hooks("PreToolUse")],
@@ -2057,6 +2059,319 @@ def catalog_copy(into: Path, renamed: bool) -> Path:
     if not renamed:
         (into / "skills" / "session-manager" / "notes.md").write_text("# Notes\n", encoding="utf-8")
     return into
+
+
+class ProfileHook(Base):
+    """The profile's PreToolUse hook on the subagent tool (prefs.py agent): registered once per scope, shipped with its
+    helpers, repaired by an update, removed by a restore, and working from the installed copy. It fails open and never decides;
+    the SessionStart lines of the profile, delegation threshold, and delete mode come from the decision-mode hook."""
+
+    PROJECT_COMMAND = 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/claude-crew/prefs.py" agent || exit 0'
+
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in ("CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CREW_CACHE"):
+            os.environ.pop(name, None)  # nothing in this class may reach the developer's own config
+
+    def pre_tool_use(self, root=None) -> list:
+        settings = json.loads(((root or self.proj) / ".claude/settings.json").read_text())
+        return settings.get("hooks", {}).get("PreToolUse", [])
+
+    def prefs_hooks(self, root=None) -> list:
+        return [e for e in self.pre_tool_use(root) if any("prefs.py" in h["command"] for h in e["hooks"])]
+
+    def test_registered_once_in_a_project_on_the_subagent_tool_and_never_blocking(self):
+        self.run_cli("--profile", "minimal")
+        self.assertEqual(self.prefs_hooks(), [{"matcher": "Agent|Task", "hooks": [
+            {"type": "command", "timeout": 10, "command": self.PROJECT_COMMAND}]}])  # no onFailure: a spawn is never blocked
+        [guard] = [e for e in self.pre_tool_use() if any("crew_guard.py" in h["command"] for h in e["hooks"])]
+        self.assertEqual((guard["matcher"], guard["hooks"][0]["onFailure"]), ("*", "block"))  # the guard stays fail-closed
+        manifest = json.loads((self.proj / ".claude/.claude-crew.json").read_text())
+        self.assertIn(".claude/claude-crew/prefs.py", manifest["files"])
+        for state in ("prefs.json", "prefs.log"):
+            self.assertNotIn(f".claude/claude-crew/{state}", manifest["files"])  # user state: absent means the defaults
+            self.assertFalse((self.proj / ".claude/claude-crew" / state).exists())
+        for _ in range(2):
+            code, out = self.run_cli()
+            self.assertEqual((code, set(out["counts"])), (0, {"unchanged"}))
+            self.assertEqual(len(self.prefs_hooks()), 1)
+
+    def test_registered_once_with_an_absolute_interpreter_in_the_global_scope(self):
+        self.run_cli("--profile", "minimal", scope="global")
+        [entry] = self.prefs_hooks(self.home)
+        self.assertEqual(entry["matcher"], "Agent|Task")
+        self.assertEqual(entry["hooks"], [{"type": "command", "timeout": 10, "command":
+                         f'"{install.hook_python()}" -I "{self.home.resolve() / ".claude/claude-crew/prefs.py"}" agent || exit 0'}])
+        self.assertTrue((self.home / ".claude/claude-crew/prefs.py").is_file())
+        self.run_cli(scope="global")
+        self.assertEqual(len(self.prefs_hooks(self.home)), 1)
+
+    def test_a_global_and_a_project_install_each_register_theirs_once(self):
+        self.run_cli("--profile", "minimal", scope="global")
+        self.run_cli("--profile", "minimal")
+        self.run_cli("--profile", "minimal", scope="global")
+        [glob] = self.prefs_hooks(self.home)
+        [proj] = self.prefs_hooks()
+        self.assertNotEqual(glob["hooks"][0]["command"], proj["hooks"][0]["command"])
+        self.assertEqual(proj["hooks"][0]["command"], self.PROJECT_COMMAND)
+
+    def test_the_profile_hook_adds_no_session_start_hook_of_its_own(self):
+        self.run_cli("--profile", "minimal")
+        settings = json.loads((self.proj / ".claude/settings.json").read_text())
+        commands = [h["command"] for e in settings["hooks"]["SessionStart"] for h in e["hooks"]]
+        self.assertEqual([c for c in commands if "prefs.py" in c], [])  # decide.py hook prints the profile lines
+        self.assertEqual(sum("decide.py" in c for c in commands), 1)
+
+    def test_every_runtime_script_of_the_source_is_shipped(self):
+        listed = {p.name for p in (SOURCE / "install/guard").iterdir() if p.is_file()}
+        self.assertEqual(listed - set(install.GUARD_FILES), set())
+        self.assertIn("prefs.py", install.GUARD_FILES)
+
+    def test_an_update_adds_the_hook_and_the_script_to_an_install_that_lacks_them(self):
+        self.run_cli("--profile", "minimal")
+        path = self.proj / ".claude/settings.json"
+        old = json.loads(path.read_text())
+        old["hooks"]["PreToolUse"] = [e for e in old["hooks"]["PreToolUse"] if "prefs.py" not in json.dumps(e)]
+        path.write_text(json.dumps(old, indent=2) + "\n")
+        (self.proj / ".claude/claude-crew/prefs.py").unlink()  # an install from before 0.4.0
+        self.assertEqual(self.prefs_hooks(), [])
+        code, _ = self.run_cli()
+        self.assertEqual(code, 0)
+        [entry] = self.prefs_hooks()
+        self.assertEqual(entry["hooks"][0]["command"], self.PROJECT_COMMAND)
+        self.assertEqual((self.proj / ".claude/claude-crew/prefs.py").read_bytes(), (SOURCE / "install/guard/prefs.py").read_bytes())
+
+    def test_an_update_repairs_a_stale_command_without_duplicating_and_keeps_the_users_hooks(self):
+        mine = {"type": "command", "command": "my-hook.sh"}
+        stale = {"type": "command", "command": 'python3 "/old/place/claude-crew/prefs.py" agent'}
+        spawn = {"matcher": "Agent|Task", "hooks": [mine, stale]}
+        other = {"matcher": "Bash", "hooks": [mine]}
+        self.write(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [spawn, other]}}))
+        for _ in range(2):
+            self.run_cli("--mode", "combine", "--profile", "minimal")
+            self.assertEqual([h["command"] for e in self.prefs_hooks() for h in e["hooks"]], [self.PROJECT_COMMAND])
+        entries = self.pre_tool_use()
+        self.assertEqual(entries[:2], [{"matcher": "Agent|Task", "hooks": [mine]}, other])  # the user's hooks keep their order
+        self.assertNotIn(stale, [h for e in entries for h in e["hooks"]])
+
+    def test_a_restore_removes_the_hook_and_the_script_in_a_project(self):
+        self.write(".claude/settings.json", '{"model": "sonnet"}\n')
+        before = snapshot(self.proj)
+        code, out = self.run_cli("--mode", "combine", "--profile", "minimal")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.prefs_hooks()), 1)
+        code, _ = self.restore_cli(out["backup"])
+        self.assertEqual(code, 0)
+        self.assertEqual(snapshot(self.proj), before)
+        self.assertFalse((self.proj / ".claude/claude-crew").exists())
+
+    def test_a_restore_removes_the_hook_and_the_script_in_the_global_scope(self):
+        self.write("settings.json", '{"model": "sonnet"}\n', root=self.home / ".claude")
+        before = snapshot(self.home)
+        code, out = self.run_cli("--mode", "combine", "--profile", "minimal", scope="global")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.prefs_hooks(self.home)), 1)
+        code, _ = self.restore_cli(out["backup"])
+        self.assertEqual(code, 0)
+        after = {rel: data for rel, data in snapshot(self.home).items() if not rel.startswith(".claude/backups/")}
+        self.assertEqual(after, before)
+        self.assertFalse((self.home / ".claude/claude-crew/prefs.py").exists())
+
+    def test_a_restore_of_an_update_removes_only_what_the_update_added(self):
+        self.run_cli("--profile", "minimal")
+        path = self.proj / ".claude/settings.json"
+        old = json.loads(path.read_text())
+        old["hooks"]["PreToolUse"] = [e for e in old["hooks"]["PreToolUse"] if "prefs.py" not in json.dumps(e)]
+        path.write_text(json.dumps(old, indent=2) + "\n")
+        (self.proj / ".claude/claude-crew/prefs.py").unlink()
+        before = snapshot(self.proj)
+        code, out = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertNotEqual(snapshot(self.proj), before)
+        self.restore_cli(out["backup"])
+        self.assertEqual(snapshot(self.proj), before)
+        self.assertEqual(self.prefs_hooks(), [])
+
+    def run_installed(self, script: str, *args, stdin: str = "", **extra) -> subprocess.CompletedProcess:
+        env = clean_env(HOME=str(self.home), CLAUDE_PROJECT_DIR=str(self.proj), CLAUDE_CONFIG_DIR=str(self.tmp / "cfg"),
+                        CLAUDE_CREW_CACHE=str(self.tmp / "cache"), **extra)
+        return subprocess.run([sys.executable, "-I", str(self.proj / ".claude/claude-crew" / script), *args], input=stdin,
+                              capture_output=True, text=True, env=env, cwd=str(self.proj), timeout=60)
+
+    def spawn(self, **tool_input) -> str:
+        return json.dumps({"session_id": "s1", "cwd": str(self.proj), "hook_event_name": "PreToolUse", "tool_name": "Agent",
+                           "tool_input": dict({"prompt": "Read s.json", "subagent_type": "backend-engineer"}, **tool_input)})
+
+    def test_the_installed_copy_fills_model_and_effort_from_the_profile_and_never_decides(self):
+        self.run_cli("--profile", "minimal")
+        done = self.run_installed("prefs.py", "agent", stdin=self.spawn())
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        out = json.loads(done.stdout)["hookSpecificOutput"]
+        self.assertEqual(set(out), {"hookEventName", "updatedInput"})  # no permissionDecision: the guard's decision stands
+        balanced = out["updatedInput"]
+        self.assertTrue(balanced["model"] and balanced["effort"])
+        self.assertEqual((balanced["prompt"], balanced["subagent_type"]), ("Read s.json", "backend-engineer"))
+        self.assertEqual(self.run_installed("ccrew.py", "profile", "deep", "--global").returncode, 0)  # a temp config dir
+        deep = json.loads(self.run_installed("prefs.py", "agent", stdin=self.spawn()).stdout)["hookSpecificOutput"]["updatedInput"]
+        self.assertNotEqual((deep["model"], deep["effort"]), (balanced["model"], balanced["effort"]))
+        context = json.loads(self.run_installed("decide.py", "hook", stdin="{}").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("claude-crew profile: deep (global)", context)
+        self.assertIn("claude-crew delegation threshold: 5 tool calls (default)", context)
+
+    def run_registered(self, command: str, stdin: str = "") -> subprocess.CompletedProcess:
+        env = clean_env(HOME=str(self.home), CLAUDE_PROJECT_DIR=str(self.proj), CLAUDE_CONFIG_DIR=str(self.tmp / "cfg"),
+                        CLAUDE_CREW_CACHE=str(self.tmp / "cache"))
+        return subprocess.run(command, shell=True, input=stdin, capture_output=True, text=True, env=env, cwd=str(self.proj), timeout=60)
+
+    def registered(self, root, script: str) -> str:
+        settings = json.loads((root / ".claude/settings.json").read_text())
+        [command] = [h["command"] for e in settings["hooks"]["PreToolUse"] for h in e["hooks"] if script in h["command"]]
+        return command
+
+    def test_the_registered_profile_command_exits_0_when_its_script_is_missing_but_the_guard_command_does_not(self):
+        self.run_cli("--profile", "minimal")
+        profile, guard = self.registered(self.proj, "prefs.py"), self.registered(self.proj, "crew_guard.py")
+        self.assertTrue(profile.endswith(" agent || exit 0"))
+        self.assertEqual(guard, 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/claude-crew/crew_guard.py"')  # fail-closed: no `|| exit 0`
+        ok = self.run_registered(profile, self.spawn())
+        self.assertEqual(ok.returncode, 0)
+        self.assertIn("updatedInput", ok.stdout)  # the suffix does not change a working hook
+        (self.proj / ".claude/claude-crew/prefs.py").unlink()
+        gone = self.run_registered(profile, self.spawn())
+        self.assertEqual((gone.returncode, gone.stdout), (0, ""))  # python exits 2 on a missing script; the hook must not block
+        self.assertIn("prefs.py", gone.stderr)
+        (self.proj / ".claude/claude-crew/crew_guard.py").unlink()
+        self.assertEqual(self.run_registered(guard, self.spawn()).returncode, 2)  # the guard stays a block
+
+    def test_the_global_profile_command_also_exits_0_when_its_script_is_missing(self):
+        self.run_cli("--profile", "minimal", scope="global")
+        command = self.registered(self.home, "prefs.py")
+        self.assertTrue(command.endswith(' agent || exit 0'))
+        self.assertNotIn("|| exit 0", self.registered(self.home, "crew_guard.py"))
+        (self.home / ".claude/claude-crew/prefs.py").unlink()
+        self.assertEqual(self.run_registered(command, self.spawn()).returncode, 0)
+
+    def test_an_update_replaces_a_profile_command_without_the_suffix_once(self):
+        self.run_cli("--profile", "minimal")
+        path = self.proj / ".claude/settings.json"
+        settings = json.loads(path.read_text())
+        for entry in settings["hooks"]["PreToolUse"]:
+            for hook in entry["hooks"]:
+                hook["command"] = hook["command"].replace(" || exit 0", "")  # a 0.4.0 pre-release install
+        path.write_text(json.dumps(settings))
+        self.run_cli()
+        self.assertEqual([h["command"] for e in self.prefs_hooks() for h in e["hooks"]], [self.PROJECT_COMMAND])
+
+    def test_the_installed_copy_leaves_explicit_values_foreign_agents_and_bad_input_alone(self):
+        self.run_cli("--profile", "minimal")
+        explicit = self.run_installed("prefs.py", "agent", stdin=self.spawn(model="haiku", effort="low"))
+        self.assertEqual((explicit.returncode, explicit.stdout, explicit.stderr), (0, "", ""))
+        for name in ("Explore", "general-purpose", "someone-elses-agent"):
+            done = self.run_installed("prefs.py", "agent", stdin=self.spawn(subagent_type=name))
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""), name)
+        for text in ("", "not json", "[]", '{"tool_name": "Agent", "tool_input": "x"}'):
+            done = self.run_installed("prefs.py", "agent", stdin=text)
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""), text)
+
+    def test_a_missing_or_unreadable_state_file_falls_back_to_the_defaults_and_still_fills(self):
+        self.run_cli("--profile", "minimal")
+        state = self.tmp / "cfg/claude-crew/prefs.json"
+        state.parent.mkdir(parents=True)
+        state.write_text("{ not json", encoding="utf-8")
+        done = self.run_installed("prefs.py", "agent", stdin=self.spawn())
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertTrue(json.loads(done.stdout)["hookSpecificOutput"]["updatedInput"]["effort"])  # balanced
+        self.assertEqual(state.read_text(encoding="utf-8"), "{ not json")  # never overwritten by the hook
+
+
+class HookMatching(Base):
+    """An install replaces only the hooks that run claude-crew's own runtime scripts (a path ending in `claude-crew/<script>`),
+    never a user's hook that merely mentions the file name."""
+
+    SCRIPTS = ("crew_guard.py", "update.py", "decide.py", "crewoff.py", "prefs.py", "agent_watch.py")
+    FOREIGN = ("python3 /home/u/hooks/check_{stem}.py", "python3 /home/u/hooks/{stem}.py",
+               "python3 /opt/my-claude-crew/{script}", "python3 /opt/claude-crew-old/{script}",
+               "python3 /opt/claude-crew/{script}x", "sh -c 'echo {script}'")
+
+    def foreign_hooks(self) -> list:
+        return [{"type": "command", "command": template.format(stem=s.split(".")[0], script=s)}
+                for s in self.SCRIPTS for template in self.FOREIGN]
+
+    def test_runs_script_true_and_false_positives(self):
+        for script in self.SCRIPTS:
+            for command in (f'python3 -I "$CLAUDE_PROJECT_DIR/.claude/claude-crew/{script}" x', f'"/usr/bin/python3" -I "/h/.claude/claude-crew/{script}"',
+                            f'python3 "/old/place/claude-crew/{script}" hook', f'"C:\\Python\\python.exe" -I "C:\\Users\\a\\.claude\\claude-crew\\{script}" x',
+                            f"claude-crew/{script}"):
+                self.assertTrue(install.runs_script(command, script), command)
+            for hook in self.foreign_hooks():
+                self.assertFalse(install.runs_script(hook["command"], script), hook["command"])
+        self.assertFalse(install.runs_script("python3 /x/claude-crew/prefs.py", "decide.py"))  # another script of the folder
+        self.assertFalse(install.runs_script(None, "prefs.py"))
+        self.assertFalse(install.runs_script("", "prefs.py"))
+
+    def test_foreign_hooks_survive_an_install_and_an_update_in_every_event(self):
+        foreign = self.foreign_hooks()
+        events = {"PreToolUse": "Agent|Task", "SessionStart": "*", "UserPromptSubmit": None, "PostToolUse": "Agent|Task",
+                  "SubagentStop": None}
+        groups = {event: [dict({"hooks": list(foreign)}, **({"matcher": matcher} if matcher else {}))] for event, matcher in events.items()}
+        self.write(".claude/settings.json", json.dumps({"hooks": groups}))
+        for _ in range(2):
+            self.run_cli("--mode", "combine", "--profile", "minimal", "--auto-update", "notify")
+            hooks = json.loads((self.proj / ".claude/settings.json").read_text())["hooks"]
+            for event in events:
+                self.assertEqual(hooks[event][0]["hooks"], foreign, event)  # the user's group is untouched and first
+                ours = [h["command"] for g in hooks[event][1:] for h in g["hooks"]]
+                self.assertTrue(ours and all("/claude-crew/" in c for c in ours), event)
+        counts = [sum(install.runs_script(h["command"], s) for ev in hooks.values() for g in ev for h in g["hooks"]) for s in self.SCRIPTS]
+        self.assertEqual(counts, [1, 1, 2, 3, 1, 2])  # guard, updater; decide: hook + ask-gate; crewoff: 3 events; prefs; watch: 2 events
+
+    def test_old_claude_crew_entries_at_any_path_and_on_windows_are_still_upgraded(self):
+        old = [{"type": "command", "command": c} for c in (
+            'python3 "/old/place/claude-crew/prefs.py" agent', '"C:\\Users\\a\\.claude\\claude-crew\\prefs.py" agent',
+            'python3 -I "$CLAUDE_PROJECT_DIR/.claude/claude-crew/prefs.py" agent')]
+        mine = {"type": "command", "command": "python3 /home/u/hooks/check_prefs.py"}
+        self.write(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [{"matcher": "Agent|Task", "hooks": [mine] + old}]}}))
+        self.run_cli("--mode", "combine", "--profile", "minimal")
+        entries = json.loads((self.proj / ".claude/settings.json").read_text())["hooks"]["PreToolUse"]
+        self.assertEqual(entries[0], {"matcher": "Agent|Task", "hooks": [mine]})
+        ours = [h["command"] for e in entries for h in e["hooks"] if "claude-crew/prefs.py" in h["command"]]
+        self.assertEqual(ours, [ProfileHook.PROJECT_COMMAND])
+
+    def test_a_restore_after_an_install_keeps_the_foreign_hooks_as_they_were(self):
+        mine = {"type": "command", "command": "python3 /home/u/hooks/check_prefs.py"}
+        self.write(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [{"matcher": "Agent|Task", "hooks": [mine]}]}}))
+        before = snapshot(self.proj)
+        _, out = self.run_cli("--mode", "combine", "--profile", "minimal")
+        self.restore_cli(out["backup"])
+        self.assertEqual(snapshot(self.proj), before)
+
+
+class LocalSettingsIgnored(Base):
+    """`ccrew profile X --local` may create .claude/settings.local.json: the managed .gitignore block must cover it."""
+
+    def test_the_block_lists_the_local_settings_file_once(self):
+        self.run_cli("--profile", "minimal")
+        lines = (self.proj / ".gitignore").read_text().splitlines()
+        self.assertEqual(lines.count(".claude/settings.local.json"), 1)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_git_ignores_the_file_after_an_install_and_before_it_exists(self):
+        subprocess.run(["git", "init", "-q", str(self.proj)], check=True, capture_output=True, timeout=60)
+        self.run_cli("--profile", "minimal")
+        for _ in range(2):  # before the file exists, then once a profile --local has written it
+            done = subprocess.run(["git", "-C", str(self.proj), "check-ignore", "-q", ".claude/settings.local.json"], timeout=60)
+            self.assertEqual(done.returncode, 0)
+            self.write(".claude/settings.local.json", '{"effortLevel": "high"}\n')
+        status = subprocess.run(["git", "-C", str(self.proj), "status", "--porcelain", "--untracked-files=all"],
+                                capture_output=True, text=True, timeout=60).stdout
+        self.assertNotIn("settings.local.json", status)
+
+    def test_a_global_install_writes_no_gitignore(self):
+        self.run_cli("--profile", "minimal", scope="global")
+        self.assertFalse((self.home / ".gitignore").exists())  # `profile --local` then relies on the project's own ignore rules
 
 
 class SkillRename(Base):

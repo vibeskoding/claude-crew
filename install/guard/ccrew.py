@@ -21,6 +21,10 @@
     ccrew decide auto|ask --local|--global  set the decision mode; it never changes what the guard allows
     ccrew decide approve "TEXT" --local|--global   add a standing approval (only you: run it as `! ccrew decide approve ...`)
     ccrew decide revoke N|all --local|--global     remove standing approvals
+    ccrew profile [fast|balanced|deep --local|--global]   model and effort of the agents and the main session
+    ccrew delegate [N --local|--global]     the orchestrator does work of at most N tool calls itself (0..50, default 5)
+    ccrew delete [trash|permanent --local|--global]   trash (default) or delete for good; crew-guard's hard limits stay
+    ccrew cleanup --trash [--apply]         empty this project's trash/ once (dry run without --apply)
     ccrew off --local|--session ID          Claude uses none of claude-crew's agents and skills here (crew-guard stays on); a
                                             session also switches with your words "ccrew off" / "ccrew on" as a prompt
     ccrew on|off --global                   every project; `on` in any scope is yours: run it as `! ccrew on --local`
@@ -266,12 +270,15 @@ def cmd_status(args) -> int:
     hooks = guard_hooks(project, env)
     crew = crewoff.resolve(env, str(project))
     if args.json:
+        res = prefs_module().resolve(env, str(project))
         print(json.dumps(dict(info, hooks=[{"scope": s, "file": str(p)} for s, p, _ in hooks],
                               crew=crewoff.status_dict(crew, env),
+                              prefs=dict(prefs_module().status_dict(res), shadows=profile_shadows(project, env, res)),
                               clis=sorted(k for k in detect() if k not in NOT_RESOURCE)), indent=2))
         return 0
     print_mode(info)
     print("\n".join(crewoff.status_lines(crew)))
+    print("\n".join(prefs_lines(project, env)))
     print("Guard: " + (", ".join(f"{s} ({p})" for s, p, _ in hooks) if hooks else "NOT registered here, so nothing is enforced"))
     resource = sorted(k for k in detect() if k not in NOT_RESOURCE)
     print("CLIs found: " + (", ".join(resource) or "none of the catalog's resource CLIs"))
@@ -323,6 +330,8 @@ def cmd_doctor(args) -> int:
                         "which the guard's onFailure setting needs")
     for line in ok:
         print(f"ok   {line}")
+    for line in profile_shadows(project, env, prefs_module().resolve(env, str(project))):
+        print(f"warn {line}")
     for line in problems:
         print(f"FAIL {line}")
     print_mode(info)
@@ -377,11 +386,7 @@ def cmd_sessions(args) -> int:
         return code
     result = json.loads(buf.getvalue())
     for key in ("trash", "backup"):
-        path = Path(result[key]) if result.get(key) else None
-        if path is not None and path.is_dir():
-            shutil.rmtree(path)
-        elif path is not None and path.exists():
-            path.unlink()
+        prefs_module().discard(result.get(key))
     print(f"Deleted for good: {', '.join(result.get('sessions') or [])} (no backup, no trash).")
     return 0
 
@@ -408,6 +413,27 @@ def cmd_decide(args) -> int:
     """Pass-through to decide.py. Only reached for an argument list main() did not intercept, which never runs it."""
     print("Usage: ccrew decide [status] [--json] | auto|ask --local|--global | approve \"TEXT\" --local|--global | "
           "revoke N|all --local|--global (the subcommand comes first)", file=sys.stderr)
+    return 2
+
+
+def prefs_module():
+    import prefs  # noqa: E402  (next to this file)
+    return prefs
+
+
+def profile_shadows(project: Path, env: dict, res) -> list:
+    """Warnings for what overrides the profile here (environment variables, model lists, effort caps)."""
+    return prefs_module().shadows(env, [path for _, path in settings_files(project, env)], str(res["profile"]))
+
+
+def prefs_lines(project: Path, env: dict) -> list:
+    res = prefs_module().resolve(env, str(project))
+    return prefs_module().status_lines(res) + [f"Warning: {s}" for s in profile_shadows(project, env, res)]
+
+
+def cmd_prefs(args) -> int:
+    """Only reached for an argument list main() did not intercept, which never runs it."""
+    print("Usage: ccrew profile|delegate|delete [VALUE --local|--global] (the subcommand comes first)", file=sys.stderr)
     return 2
 
 
@@ -446,6 +472,10 @@ def parse_args(argv):
     gp.add_argument("rest", nargs=argparse.REMAINDER)
     dc = sub.add_parser("decide", help="decision mode and standing approvals (see `ccrew decide --help`)", add_help=False)
     dc.add_argument("rest", nargs=argparse.REMAINDER)
+    for key, text in (("profile", "model and effort of the agents and the main session: fast, balanced, deep"),
+                      ("delegate", "delegation threshold: work of at most N tool calls the orchestrator does itself"),
+                      ("delete", "delete mode: trash or permanent")):
+        sub.add_parser(key, help=text, add_help=False).add_argument("rest", nargs=argparse.REMAINDER)
     for state in ("off", "on"):
         sub.add_parser(state, help=f"turn the crew {state}: ccrew {state} --local|--global|--session ID", add_help=False
                        ).add_argument("rest", nargs=argparse.REMAINDER)
@@ -465,13 +495,16 @@ def main(argv=None) -> int:
     if argv[:1] == ["decide"]:  # the guard reads this first word: decide.py runs only when it is first
         import decide  # noqa: E402  (next to this file)
         return decide.main(argv[1:])
+    if argv[:1] in (["profile"], ["delegate"], ["delete"]):  # the guard's catalog reads this first word
+        return prefs_module().main(argv)
     if argv[:1] in (["off"], ["on"]):  # the crew switch: the guard reads this first word too
         import crewoff  # noqa: E402  (next to this file)
         return crewoff.main(argv)
     args = parse_args(argv)
     handler = {"mode": cmd_mode, "status": cmd_status, "detect": cmd_detect, "doctor": cmd_doctor,
                "install-shim": cmd_install_shim, "update": cmd_update, "sessions": cmd_sessions,
-               "gpu": cmd_gpu, "decide": cmd_decide, "off": cmd_crew_switch, "on": cmd_crew_switch}[args.command]
+               "gpu": cmd_gpu, "decide": cmd_decide, "off": cmd_crew_switch, "on": cmd_crew_switch,
+               "profile": cmd_prefs, "delegate": cmd_prefs, "delete": cmd_prefs}[args.command]
     return handler(args)
 
 

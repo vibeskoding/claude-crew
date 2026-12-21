@@ -5,7 +5,8 @@
     decide.py auto|ask --local|--global       set the mode (local: this project; global: every project); auto: user only
     decide.py approve "TEXT" --local|--global add a standing approval (user only: run it as `! ccrew decide approve ...`)
     decide.py revoke N|all --local|--global   remove approval N (the number `status` shows) or every approval of a scope
-    decide.py hook                            SessionStart hook: the mode and approvals as additionalContext for Claude and
+    decide.py hook                            SessionStart hook: the mode and approvals, and prefs.py's profile, delegation
+                                              threshold, and delete mode, as additionalContext for Claude and
                                               as a one-line systemMessage for the user
                                               (the global copy stays silent when the project has its own registered copy)
     decide.py ask-gate                        PreToolUse hook on AskUserQuestion (hook JSON on stdin): in auto mode the
@@ -63,7 +64,7 @@ import sys
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
@@ -75,8 +76,10 @@ PROJECTS_KEY = "projects"
 MAX_PROJECTS = 200
 USER_MESSAGE_MAX = 3000               # the user's one-line view of the mode and approvals (the hook cap is 10,000)
 MAX_TEXT = 300
+WARNING_MAX = 300                     # characters of one warning shown in a context line or the user's message
 MAX_APPROVALS = 50                    # per scope: the hook puts every approval into the session context
 FILE_MODE = 0o600
+SESSION_START = "SessionStart"
 ASK_TOOL = "AskUserQuestion"
 ASK_GATE_REASON = ("Decision mode is auto: act on every Recommendation that meets the five conditions in the Decisions rule "
                    "and list it under \"Decided for you\"; ask again only the questions that fail a condition (taste or "
@@ -153,6 +156,11 @@ def project_key(env: dict, cwd: str) -> str:
 def printable(text: str) -> str:
     """One line without control characters, for text that may hold a file name."""
     return re.sub(r"[\x00-\x1f\x7f]+", " ", text).strip()
+
+
+def warning_line(warning: str) -> str:
+    """One `Warning: ...` line, sanitized and cut to WARNING_MAX (a warning may hold a file name)."""
+    return f"Warning: {printable(warning)[:WARNING_MAX]}"
 
 
 def text_problem(text: str) -> Optional[str]:
@@ -279,12 +287,17 @@ def resolve(env: dict, cwd: str) -> Resolved:
 
 def atomic_write(path: Path, data: dict) -> None:
     """Write JSON to a new file with mode 0600, then rename it over the target, so a reader never sees half a file."""
+    atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", FILE_MODE)
+
+
+def atomic_write_text(path: Path, text: str, mode: int) -> None:
+    """Write text to a new file with `mode`, then rename it over the target (prefs.py writes settings files with it)."""
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, path)
@@ -296,9 +309,10 @@ def atomic_write(path: Path, data: dict) -> None:
         raise DecideError(f"cannot write {path} ({exc.__class__.__name__}: {exc.strerror or exc})") from exc
 
 
-def update_scope(name: str, path: Path, key: str, change: Callable[[dict], None]) -> None:
-    """Read the scope's block (the top level of the global file, or the entry of project `key`), let `change` edit it,
-    write the file back. Everything else in the file is kept; a file that cannot be read is never overwritten."""
+def load_scope(name: str, path: Path, key: str) -> Tuple[dict, dict]:
+    """(the whole file, the scope's block): the top level of the global file, or the entry of project `key`. Raises when
+    the file cannot be read, its shape is wrong, or the project limit is reached, so a caller can check that a write
+    will be accepted before it changes anything else. Nothing is written."""
     data = load_object(path) if os.path.lexists(path) else {}
     block = data
     if name == "local":
@@ -312,6 +326,14 @@ def update_scope(name: str, path: Path, key: str, change: Callable[[dict], None]
             raise DecideError(f"{path}: the entry of this project is not an object; fix or move the file first")
     if not isinstance(block.get("approvals", []), list):
         raise DecideError(f"{path}: `approvals` is not a list; fix or move the file first")
+    return data, block
+
+
+def update_scope(name: str, path: Path, key: str, change: Callable[[dict], None]) -> None:
+    """Read the scope's block (load_scope), let `change` edit it, write the file back. `change` runs after the file
+    validated and before the write, so a side effect it has (a log line) happens only for a write that can go ahead.
+    Everything else in the file is kept; a file that cannot be read is never overwritten."""
+    data, block = load_scope(name, path, key)
     change(block)
     atomic_write(path, data)
 
@@ -347,30 +369,31 @@ def hook_text(res: Resolved) -> str:
     """The SessionStart context: the mode, the numbered approvals (or none), and the fixed warning line."""
     lines = [f"claude-crew decision mode: {res.mode} ({res.source}).", "Standing approvals (written by the user):"]
     lines += [f"{a['number']}. ({a['scope']}) {a['text']}" for a in res.approvals] or ["none"]
-    lines += [f"Warning: {printable(w)[:300]}" for w in res.warnings]
+    lines += [warning_line(w) for w in res.warnings]
     lines.append(FIXED_LINE)
     return "\n".join(lines)
 
 
-def hook_registered(settings: Path, script: str = "decide.py") -> bool:
-    """True when a settings file has a SessionStart hook that runs `script` (decide.py, or crewoff.py for the crew switch)."""
+def hook_registered(settings: Path, script: str = "decide.py", event: str = SESSION_START) -> bool:
+    """True when a settings file has a hook on `event` that runs `script` (decide.py or crewoff.py on SessionStart,
+    prefs.py agent on PreToolUse)."""
     try:
-        entries = json.loads(settings.read_text(encoding="utf-8-sig"))["hooks"]["SessionStart"]
+        entries = json.loads(settings.read_text(encoding="utf-8-sig"))["hooks"][event]
         return any(script in str(h.get("command", "")) for e in entries for h in e.get("hooks", []))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
 
 
-def defers_to_project(env: dict, cwd: str, runtime: Path, script: str = "decide.py") -> bool:
+def defers_to_project(env: dict, cwd: str, runtime: Path, script: str = "decide.py", event: str = SESSION_START) -> bool:
     """True for the global copy of the hook when the project has its own working copy: a project install registers
     the hook in the project's settings, a global install in the user's, and with both Claude Code runs both. The
     project copy prints (it is the closer one), so the reminder shows once. A copy that is the project's own, or a
-    project whose copy is missing or not registered, prints. O(1): two stat calls and one small file read."""
+    project whose copy is missing or not registered for `event`, prints. O(1): two stat calls and one small file read."""
     project = Path(env.get("CLAUDE_PROJECT_DIR") or cwd)
     folder = project / ".claude" / "claude-crew"
     if os.path.realpath(runtime) == os.path.realpath(folder):
         return False
-    return (folder / script).is_file() and hook_registered(project / ".claude" / "settings.json", script)
+    return (folder / script).is_file() and hook_registered(project / ".claude" / "settings.json", script, event)
 
 
 def user_message(res: Resolved) -> Optional[str]:
@@ -380,7 +403,7 @@ def user_message(res: Resolved) -> Optional[str]:
     if res.mode == DEFAULT_MODE and not res.approvals and not res.warnings:
         return None
     head = f"claude-crew decision mode: {res.mode} ({res.source}). "
-    warnings = "".join(f" Warning: {printable(w)[:300]}" for w in res.warnings)
+    warnings = "".join(f" {warning_line(w)}" for w in res.warnings)
     count = f"{len(res.approvals)} standing approval(s), newest first: " if res.approvals else "Standing approvals: none."
     budget = USER_MESSAGE_MAX - len(head) - len(warnings) - len(count) - 60
     shown, used = [], 0
@@ -404,6 +427,17 @@ def crew_is_off(env: dict, cwd: str, session=None) -> bool:
         return False
 
 
+def settings_view(env: dict, cwd: str):
+    """(context lines, user line or None) for the profile, delegation threshold, and delete mode (prefs.py); ([], None)
+    when prefs.py is missing or fails, so the decision mode is still shown."""
+    try:
+        prefs = _import_sibling("prefs")
+        res = prefs.resolve(env, cwd)
+        return prefs.hook_lines(res), prefs.user_line(res)
+    except Exception:  # noqa: BLE001
+        return [], None
+
+
 def run_hook(env: dict, cwd: str, runtime: Path = HERE, session=None) -> int:
     """Print the SessionStart JSON: the context for Claude and, in `systemMessage`, the same facts for the user, so an
     approval someone planted is visible to the user too. While the crew switch is off Claude gets no context (the user's
@@ -412,8 +446,10 @@ def run_hook(env: dict, cwd: str, runtime: Path = HERE, session=None) -> int:
         if defers_to_project(env, cwd, runtime):
             return EXIT_OK
         res, off = resolve(env, cwd), crew_is_off(env, cwd, session)
-        out = {} if off else {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": hook_text(res)}}
-        message = user_message(res)
+        lines, settings_message = settings_view(env, cwd)
+        context = "\n".join([hook_text(res)] + lines)
+        out = {} if off else {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
+        message = " ".join(m for m in (user_message(res), settings_message) if m)
         if message:
             out["systemMessage"] = message + (" (not given to Claude: claude-crew is off)" if off else "")
         if out:
@@ -639,8 +675,8 @@ class Parser(argparse.ArgumentParser):
         self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\n")
 
 
-def scope_flags(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--local", action="store_true", help="this project (kept in the global decide.json, keyed by project root)")
+def scope_flags(p: argparse.ArgumentParser, file: str = "decide.json") -> None:
+    p.add_argument("--local", action="store_true", help=f"this project (kept in the global {file}, keyed by project root)")
     p.add_argument("--global", dest="global_", action="store_true", help="every project")
 
 

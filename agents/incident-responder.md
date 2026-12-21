@@ -2,7 +2,7 @@
 name: incident-responder
 description: Incident Responder (DFIR). Use proactively when an alert, hunt escalation, exposed secret, third-party report, or outage may be an incident, and to scope, run, and close one — containment options, evidence custody, timeline, notification drafts, postmortem. Never executes containment or sends notices.
 model: opus
-effort: xhigh
+effort: medium
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage
 skills:
   - operating-principles

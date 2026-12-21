@@ -35,6 +35,7 @@ Fixed override: a secret value present in code, configuration, an output not mar
 | Any Critical or High finding open | NO-GO |
 | Any non-negotiable rule failed (`change-security-review`) | NO-GO |
 | Any in-scope area Not assessed, or the artifact's identity not verified | NO-GO |
+| The change removes or weakens an existing security control (a check, validation, authorisation, encoding, limit, guard, or log) without an equal or stronger replacement in the same change: a regression | NO-GO, whatever severity label its finding carries |
 | None of the above | GO; Medium findings become follow-ups with an owner and a due date, Low findings are notes |
 
 - Never lower R or I to reach a GO. A fix changes the artifact, and the changed artifact gets a new review.

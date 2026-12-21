@@ -343,6 +343,52 @@ class Sessions(Base):
                 self.assertEqual(code, 2)
 
 
+class Prefs(Base):
+    """`ccrew profile|delegate|delete` reach prefs.py (its own tests: test_prefs); here the command as a user types it."""
+
+    @property
+    def prefs_file(self) -> Path:
+        return self.config / "claude-crew" / "prefs.json"
+
+    def test_profile_applies_to_the_settings_and_the_prefs_together(self):
+        code, out, err = self.run_ccrew("profile", "deep", "--global")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Main session effortLevel", out)
+        self.assertEqual(json.loads(self.prefs_file.read_text())["profile"], "deep")
+        self.assertEqual(json.loads((self.config / "settings.json").read_text()), {"effortLevel": "xhigh"})
+
+    def test_profile_with_an_invalid_settings_file_stores_nothing(self):
+        (self.config / "settings.json").write_text("{oops")
+        code, _, err = self.run_ccrew("profile", "deep", "--global")
+        self.assertEqual(code, 1)
+        self.assertIn("not valid JSON", err)
+        self.assertFalse(self.prefs_file.exists())
+        self.assertFalse((self.config / "claude-crew" / "prefs.log").exists())
+        self.assertIn("Profile: balanced (default)", self.run_ccrew("profile")[1])
+
+    def test_profile_refuses_a_linked_settings_file_and_says_so(self):
+        target = self.tmp / "target.json"
+        target.write_text("{}")
+        (self.proj / ".claude").mkdir()
+        (self.proj / ".claude" / "settings.local.json").symlink_to(target)
+        code, _, err = self.run_ccrew("profile", "deep", "--local")
+        self.assertEqual(code, 1)
+        self.assertIn("symbolic link", err)
+        self.assertEqual(target.read_text(), "{}")
+
+    def test_a_failed_delete_switch_logs_nothing(self):
+        self.prefs_file.parent.mkdir(parents=True)
+        self.prefs_file.write_text("{broken")
+        self.assertEqual(self.run_ccrew("delete", "permanent", "--global")[0], 1)
+        self.assertFalse((self.config / "claude-crew" / "prefs.log").exists())
+
+    def test_status_does_not_call_a_switched_off_variable_shadowing(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "0"}):
+            self.assertNotIn("shadowed", self.run_ccrew("status")[1])
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"}):
+            self.assertIn("profile shadowed by CLAUDE_CODE_SUBAGENT_MODEL_FORCE", self.run_ccrew("status")[1])
+
+
 class Shim(Base):
     def test_writes_an_executable_shim_and_refuses_a_foreign_file(self):
         folder = self.tmp / "bin"

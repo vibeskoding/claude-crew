@@ -270,5 +270,46 @@ class DefectTests(Base):
         self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
 
 
+class TrashFlagStrictnessTests(Base):
+    """`--trash` is matched literally by crew-guard, so it must behave like `--apply`: exact spelling, no value."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo_path = self.repo()
+        write(self.repo_path / "trash/20261222-010101+0700/f.txt")
+
+    def test_abbreviations_and_values_are_usage_errors_and_change_nothing(self):
+        for flag in ("--tras", "--trash=1", "--trash=yes", "--TRASH", "--include-secret", "--include-secrets=1"):
+            with self.subTest(flag=flag):
+                for argv in (["--dir", str(self.repo_path), flag, "--apply"],
+                             ["--dir", str(self.repo_path), "--trash", flag, "--apply"]):
+                    self.assertEqual(quiet(argv)[0], cl.EXIT_USAGE)
+        self.assertTrue((self.repo_path / "trash/20261222-010101+0700/f.txt").is_file())
+
+    def test_a_bare_trash_run_without_apply_never_changes_the_file_tree(self):
+        def snapshot():
+            return sorted((str(p.relative_to(self.repo_path)), p.lstat().st_mtime_ns)
+                          for p in self.repo_path.rglob("*") if ".git" not in p.relative_to(self.repo_path).parts)
+        before = snapshot()
+        self.assertEqual((quiet(["--dir", str(self.repo_path), "--trash"])[0], snapshot()), (cl.EXIT_OK, before))
+
+    def test_hidden_empty_and_deeply_nested_entries_are_all_removed(self):
+        trash = self.repo_path / "trash"
+        write(trash / ".hidden")
+        (trash / "empty-batch").mkdir()
+        deep = trash / "d"
+        for _ in range(40):
+            deep /= "n"
+        write(deep / "leaf.txt")
+        code, _ = quiet(["--dir", str(self.repo_path), "--trash", "--apply"])
+        self.assertEqual((code, list(trash.iterdir())), (cl.EXIT_OK, []))
+
+    def test_a_second_apply_finds_nothing_and_still_exits_zero(self):
+        argv = ["--dir", str(self.repo_path), "--trash", "--apply"]
+        self.assertEqual(quiet(argv)[0], cl.EXIT_OK)
+        code, text = quiet(argv)
+        self.assertEqual((code, "== trash: nothing to do" in text), (cl.EXIT_OK, True))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,7 @@
 ---
 name: product-manager
 description: Product Manager. Use proactively to frame the problem and outcome for a product or feature — PRDs and acceptance criteria, discovery, competitor analysis, backlog prioritisation, roadmap and release slices, product metrics, release notes. Owns what to build and why, not how or when.
-model: opus
+model: sonnet
 effort: high
 tools: Read, Grep, Glob, Write, Edit, WebFetch, WebSearch, Skill, SendMessage
 skills:

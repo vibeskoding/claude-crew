@@ -4995,6 +4995,7 @@
     "sha1sum",
     "sha256sum",
     "sha512sum",
+    "b2sum",
     "cksum",
     "cd",
     "pushd",
@@ -5232,7 +5233,13 @@
     [
      "locked",
      "decide approve"
-    ]
+    ],
+    ["read", "profile"],
+    ["change", "profile", ["arg:*"]],
+    ["read", "delegate"],
+    ["change", "delegate", ["arg:*"]],
+    ["read", "delete"],
+    ["change", "delete", ["arg:*"]]
    ],
    "verb_at_start": true
   },
@@ -5740,6 +5747,22 @@
      "secret",
      "auto"
     ]
+   ]
+  },
+  "prefs.py": {
+   "programs": ["prefs.py"],
+   "unknown_verb": "unknown",
+   "verb_at_start": true,
+   "rules": [
+    ["read", "", ["--help", "-h", "--json"]],
+    ["read", "status"],
+    ["read", "agent"],
+    ["read", "profile"],
+    ["change", "profile", ["arg:*"]],
+    ["read", "delegate"],
+    ["change", "delegate", ["arg:*"]],
+    ["read", "delete"],
+    ["change", "delete", ["arg:*"]]
    ]
   }
  }

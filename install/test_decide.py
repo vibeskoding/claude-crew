@@ -650,14 +650,14 @@ class CorruptFileTests(Sandbox):
 
 class HookTests(Sandbox):
     def test_without_approvals_it_says_none(self):
-        self.assertEqual(self.hook().splitlines(), [
+        self.assertEqual(self.hook().splitlines()[:4], [  # prefs.py's settings lines follow (test_prefs)
             "claude-crew decision mode: ask (default).", "Standing approvals (written by the user):", "none", FIXED_LINE])
 
     def test_with_approvals_they_are_numbered_with_their_scope(self):
         self.run_decide("auto", "--global")
         self.approve(SAMPLE)
         self.approve("local one", "--local")
-        self.assertEqual(self.hook().splitlines(), [
+        self.assertEqual(self.hook().splitlines()[:5], [
             "claude-crew decision mode: auto (global).", "Standing approvals (written by the user):",
             f"1. (global) {SAMPLE}", "2. (local) local one", FIXED_LINE])
 
@@ -906,6 +906,90 @@ class TwoInstallsTests(Sandbox):
             with contextlib.redirect_stdout(out):
                 self.assertEqual(decide.run_hook(dict(self.env), str(self.proj), runtime=self.global_runtime), 0)
             self.assertEqual(out.getvalue(), "")
+
+
+class HookEventTests(Sandbox):
+    """hook_registered and defers_to_project look at one event: SessionStart (decide.py, crewoff.py) or PreToolUse (prefs.py)."""
+
+    def settings(self, event, command):
+        path = self.proj / ".claude" / "settings.json"
+        self.write(path, {"hooks": {event: [{"hooks": [{"type": "command", "command": command}]}]}})
+        return path
+
+    def test_the_default_event_is_session_start(self):
+        path = self.settings("SessionStart", 'python3 "x/decide.py" hook')
+        self.assertTrue(decide.hook_registered(path))
+        self.assertFalse(decide.hook_registered(path, event="PreToolUse"))
+
+    def test_another_event_is_looked_up_on_its_own(self):
+        path = self.settings("PreToolUse", 'python3 -I "x/prefs.py" agent')
+        self.assertTrue(decide.hook_registered(path, "prefs.py", "PreToolUse"))
+        self.assertFalse(decide.hook_registered(path, "prefs.py"))
+        self.assertFalse(decide.hook_registered(path, "decide.py", "PreToolUse"))
+
+    def test_defers_to_the_project_copy_registered_for_that_event_only(self):
+        runtime = self.proj / ".claude" / "claude-crew"
+        runtime.mkdir(parents=True)
+        (runtime / "prefs.py").write_text("# copy\n")
+        env = dict(self.env, CLAUDE_PROJECT_DIR=str(self.proj))
+        self.settings("PreToolUse", 'python3 -I "$CLAUDE_PROJECT_DIR/.claude/claude-crew/prefs.py" agent')
+        self.assertTrue(decide.defers_to_project(env, str(self.proj), self.cfg / "claude-crew", "prefs.py", "PreToolUse"))
+        self.assertFalse(decide.defers_to_project(env, str(self.proj), self.cfg / "claude-crew", "prefs.py"))
+        self.assertFalse(decide.defers_to_project(env, str(self.proj), runtime, "prefs.py", "PreToolUse"))
+
+
+class ScopeLoadTests(Sandbox):
+    """load_scope checks a write will be accepted without writing; update_scope runs `change` only after that check."""
+
+    def test_load_scope_returns_the_file_and_the_block_and_writes_nothing(self):
+        self.write(self.global_path, {"mode": "auto", "projects": {"/p": {"decide": 1}}})
+        data, block = decide.load_scope("local", self.global_path, "/p")
+        self.assertEqual((data["mode"], block), ("auto", {"decide": 1}))
+        self.assertEqual(self.read(self.global_path), {"mode": "auto", "projects": {"/p": {"decide": 1}}})
+        data, block = decide.load_scope("global", self.global_path, "/p")
+        self.assertIs(block, data)
+
+    def test_a_missing_file_is_an_empty_scope(self):
+        self.assertEqual(decide.load_scope("global", self.global_path, "/p"), ({}, {}))
+        self.assertFalse(self.global_path.exists())
+
+    def test_load_scope_raises_for_every_shape_update_scope_refuses(self):
+        key = self.key
+        cases = ("{broken", "[]", json.dumps({"projects": []}), json.dumps({"projects": {key: 1}}),
+                 json.dumps({"projects": {key: {"approvals": "x"}}}))
+        for raw in cases:
+            with self.subTest(raw=raw):
+                self.write(self.global_path, raw)
+                with self.assertRaises(decide.DecideError):
+                    decide.load_scope("local", self.global_path, key)
+
+    def test_the_project_limit_raises_a_usage_error(self):
+        self.write(self.global_path, {"projects": {f"/p{i}": {} for i in range(decide.MAX_PROJECTS)}})
+        with self.assertRaises(decide.UsageError):
+            decide.load_scope("local", self.global_path, "/new")
+        decide.load_scope("local", self.global_path, "/p0")  # an existing project is still fine
+
+    def test_change_never_runs_for_a_file_that_does_not_validate(self):
+        self.write(self.global_path, "{broken")
+        calls = []
+        with self.assertRaises(decide.DecideError):
+            decide.update_scope("global", self.global_path, self.key, calls.append)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.global_path.read_text(), "{broken")
+
+    def test_change_runs_before_the_write(self):
+        seen = []
+        decide.update_scope("global", self.global_path, self.key, lambda block: seen.append(self.global_path.exists()))
+        self.assertEqual(seen, [False])
+        self.assertTrue(self.global_path.exists())
+
+
+class WarningLineTests(unittest.TestCase):
+    def test_one_sanitized_line_cut_to_the_limit(self):
+        self.assertEqual(decide.warning_line("a\nb\x1b[0mc"), "Warning: a b [0mc")
+        long = decide.warning_line("x" * (decide.WARNING_MAX + 50))
+        self.assertEqual(len(long), len("Warning: ") + decide.WARNING_MAX)
+        self.assertEqual(decide.warning_line("é" * decide.WARNING_MAX), "Warning: " + "é" * decide.WARNING_MAX)
 
 
 class AskGateTests(Sandbox):
