@@ -1,12 +1,12 @@
 # claude-crew
 
-**36 role-based agents** (senior level and above, modelled on an enterprise IT organisation), the **184 skills** they share, and a **working agreement** for Claude Code. The active session is the orchestrator: it plans, delegates to the agents, verifies their work, and asks the user only what evidence and agent discussion cannot settle, plus approvals for anything irreversible or outward-facing.
+**36 role-based agents** (senior level and above, modelled on an enterprise IT organisation), the **187 skills** they share, and a **working agreement** for Claude Code. The active session is the orchestrator: it plans, delegates to the agents, verifies their work, and asks the user only what evidence and agent discussion cannot settle, plus approvals for anything irreversible or outward-facing.
 
 | | |
 |---|---|
-| Version | 0.4.3 |
+| Version | 0.4.4 |
 | Agents | 36 in 8 categories. Model and effort come from the profile in effect (`ccrew profile`; see [Profiles](#profiles)); the frontmatter holds `balanced` |
-| Skills | 184, including `operating-principles` (preloaded by every agent), `orchestration` (the main-session playbook), the `ccrew-*` command skills (`ccrew-status`, `ccrew-update`, `ccrew-decide`, `ccrew-sessions` to move or delete sessions, `ccrew-cleanup` to free disk, `ccrew-progress` for where are we), and `reverse-engineering` (re-implement, fork, or reach parity with another product) |
+| Skills | 187, including `operating-principles` (preloaded by every agent), `orchestration` (the main-session playbook), the `ccrew-*` command skills (`ccrew-status`, `ccrew-update`, `ccrew-decide`, `ccrew-sessions` to move or delete sessions, `ccrew-cleanup` to free disk, `ccrew-progress` for where are we), and `reverse-engineering` (re-implement, fork, or reach parity with another product) |
 | Install | One prompt to Claude Code (`SETUP.md`) into a project or globally; or load the folder as a plugin |
 | Language | English in every file; replies in English, or in the user's language through `CLAUDE.local.md` |
 | Status | Built and verified 2026-11-29 |
@@ -686,6 +686,9 @@ Agents are grouped by category. "Send it" and "Not for" come from the routing ta
 | `capacity-planning` | 3 | Calculate a team's net capacity in person-days for a period from roster, allocation, working days, public… |
 | `ccrew-cleanup` | 0 | Free disk: build output, language caches, stale `.cache/` scratch, merged worktrees and branches, unused Docker objects (installed with every full profile) |
 | `ccrew-decide` | 0 | Show or switch decision mode (ask or auto), explain standing approvals and the "Decided for you" report (installed with every full profile) |
+| `ccrew-profile` | 0 | Show or switch the agent profile (fast, balanced, deep) globally or for this project (installed with every full profile) |
+| `ccrew-delegate` | 0 | Show or set the delegation threshold N globally or for this project (installed with every full profile) |
+| `ccrew-delete` | 0 | Show or switch the delete mode (trash or permanent) and preview or empty trash/ (installed with every full profile) |
 | `ccrew-progress` | 0 | Answer "progress?" in one screen: milestones and programs with bars and labelled estimates, what runs, what is blocked, decisions waiting on the user (installed with every full profile) |
 | `ccrew-sessions` | 0 | Move or delete Claude Code sessions between project folders, with a backup and restore (installed with every full profile) |
 | `ccrew-status` | 0 | One answer for the claude-crew runtime: permission mode, guard, CLIs, doctor, decision mode, and whether an update is available (installed with every full profile) |
@@ -949,6 +952,7 @@ MIT. See [LICENSE](LICENSE).
 ## Changelog
 | Version | Date | Change |
 |---|---|---|
+| 0.4.4 | 2026-12-22 | **New.** `ccrew-profile`, `ccrew-delegate`, and `ccrew-delete` skills: show or switch each setting from a slash command. |
 | 0.4.3 | 2026-12-22 | **Fix.** crew-guard: `cd <bare name>` is followed only when nothing in the command can set CDPATH out of sight (export, declare, source, `.`, set, readonly, a quoted or escaped assignment); otherwise later relative deletes are asked. |
 | 0.4.2 | 2026-12-22 | **Fix.** crew-guard: a delete run by a launcher it does not model (`chroot`, `systemd-run`, `nsenter`, `bwrap`, `strace`, ...) has its relative operands asked, since the launcher may run in another folder or root; a `cd` it does not follow (`eval cd`, an assignment prefix, `CDPATH`) leaves the folder unknown, so later relative deletes are asked; `ccrew cleanup --include-secrets` is user-only (`!`). |
 | 0.4.1 | 2026-12-22 | **Fix.** crew-guard no longer asks about ordinary commands: a literal `cd`/`pushd` target is followed (also quoted or after `builtin`/`command`), so later relative deletes are judged in that folder; only parts that can create links or move paths (not redirects, `sed`, `chmod`, `mkdir`, `touch`) and only when they run before the delete make it ask; a folder an earlier `mkdir` creates counts as real. Delete mode permanent: deletes the task needs inside the project need no go. |
