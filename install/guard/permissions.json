@@ -5149,6 +5149,14 @@
      "cleanup"
     ],
     [
+     "locked",
+     "cleanup",
+     [
+      "--include-secrets",
+      "--i*"
+     ]
+    ],
+    [
      "destroy",
      "cleanup",
      [
@@ -5600,6 +5608,14 @@
     [
      "read",
      ""
+    ],
+    [
+     "locked",
+     "",
+     [
+      "--include-secrets",
+      "--i*"
+     ]
     ],
     [
      "destroy",

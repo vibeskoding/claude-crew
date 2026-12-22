@@ -1,7 +1,7 @@
 {
   "name": "agent-crew",
   "displayName": "Agent Crew",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Role-based enterprise agents (senior and above) and the skills they work with, for orchestrated multi-agent work in Claude Code.",
   "author": {
     "name": "ifundeasy",

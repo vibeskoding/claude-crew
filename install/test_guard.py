@@ -573,7 +573,7 @@ class ClassifyBashCatalogTests(GuardTestCase):
             ('ccrew cleanup && rm -rf /srv/x', D),
             # a glob expands to a file named like the flag: the worst expansion counts
             ('ccrew cleanup *pply', D), ('ccrew cleanup [-]-apply', D), ('ccrew cleanup ?-apply', D),
-            ('ccrew cleanup -?apply', D), ('ccrew cleanup --[a]pply', D), ('ccrew cleanup *', D),
+            ('ccrew cleanup -?apply', D), ('ccrew cleanup --[a]pply', D), ('ccrew cleanup *', "locked"),  # * can expand to --include-secrets
             ('ccrew cleanup --only cache*', R),  # no tested flag fits that glob
             # any prefix of --apply
             ('ccrew cleanup --app', D), ('ccrew cleanup --a', D), ('ccrew cleanup --only cache --a', D),

@@ -528,5 +528,34 @@ class EverydayCommandTests(GuardFixture):
                 self.assertIn(self.bash(command)[0], ("ask", "deny"))
 
 
+class LauncherFolderTests(GuardFixture):
+    """v0.4.2: a launcher the guard does not model may run in another folder or root, and a cd the guard does not
+    follow (eval, an assignment prefix, CDPATH) leaves the folder unknown: relative deletes after them are asked."""
+
+    def setUp(self):
+        super().setUp()
+        (self.proj / "home").mkdir()
+        (self.proj / "src").mkdir()
+
+    def test_relative_deletes_behind_unmodelled_launchers_or_unfollowed_cd_ask(self):
+        for command in ("chroot / rm -rf home", "systemd-run --working-directory=/ rm -rf home",
+                        "nsenter --wd=/ rm -rf home", "bwrap --chdir / rm -rf home", "strace -f rm -rf src",
+                        "eval cd / && rm -rf home", "eval 'cd /' ; rm -rf home", "CDPATH=/ cd home && rm -rf *",
+                        "export CDPATH=/; cd home && rm -rf x", "X=1 cd / && rm -rf home"):
+            with self.subTest(command=command):
+                self.assertIn(self.bash(command)[0], ("ask", "deny"))
+
+    def test_absolute_protected_targets_behind_launchers_stay_locked(self):
+        for command in ("chroot / rm -rf /home", f"systemd-run rm -rf {self.home}", "strace rm -rf /"):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command)[0], "deny")
+
+    def test_include_secrets_is_user_only(self):
+        for command in ("ccrew cleanup --trash --apply --include-secrets", "ccrew cleanup --trash --include-secrets"):
+            with self.subTest(command=command):
+                self.assertEqual(self.classify(command), "locked")
+        self.assertEqual(self.classify("ccrew cleanup --trash --apply"), "destroy")
+
+
 if __name__ == "__main__":
     unittest.main()

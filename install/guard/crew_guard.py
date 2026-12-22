@@ -920,6 +920,7 @@ _INSIDE_DELETES = []  # set while classifying: delete operands judged inside the
 _MAY_RELINK = False  # set while classifying: a segment other than a delete may create, move, or relink paths (H5)
 _DELETES_SEEN = 0  # delete programs checked so far in this command: tells a delete segment from any other
 _RELINK_BEFORE = False  # H5: a segment earlier in the top-level list may create or relink paths
+_CMD_MENTIONS_CDPATH = False  # the command names CDPATH, which can send `cd name` elsewhere
 _CMD_REPEATS = False  # the command has a loop or a function, so list order is not run order
 REPEATS = re.compile(r"(^|[\s;&|(`{])(for|while|until|select|function)(\s|$)|\(\)\s*\{")
 _SEG_CWD = None  # the folder the current segment runs in, tracked through literal cd/pushd; None when unknown
@@ -993,9 +994,10 @@ def classify_bash(command, depth: int = 0) -> str:
     if not command.strip():
         return "unknown"
     command = command.replace(SQ_DOLLAR, "$")  # a string handed to sh -c, eval, or ssh is expanded there
-    global _CMD_CHANGES_DIR, _CMD_REFERS, _CMD_REPEATS
+    global _CMD_CHANGES_DIR, _CMD_REFERS, _CMD_REPEATS, _CMD_MENTIONS_CDPATH
     if depth == 0:
         _CMD_REPEATS = bool(REPEATS.search(command)) or delete_runs_concurrently(command)
+        _CMD_MENTIONS_CDPATH = "CDPATH" in command
         _CMD_CHANGES_DIR = bool(CHANGES_DIR.search(command))
         _CMD_REFERS = refers_to_guard([command.lower()])
     if DELETE_GROUP.search(command):
@@ -1551,6 +1553,14 @@ def embedded_delete_class(key: str, args, seg, depth: int, via_xargs: bool, cls:
     classification."""
     if cls in NOT_RUNNING or key in DELETE_PROGRAMS or lookup(key) is not None:
         return "read"
+    # An unmodelled launcher may run its command in another folder or root (chroot /, systemd-run --working-directory,
+    # nsenter --wd, bwrap --chdir): relative operands after it cannot be resolved and are asked; absolute ones keep the
+    # hard limits.
+    return in_folder(True, lambda: launched_classes(args, seg, depth, via_xargs))
+
+
+def launched_classes(args, seg, depth: int, via_xargs: bool) -> str:
+    """The classes of what an unmodelled launcher may run (see embedded_delete_class). O(len(args)) plus nesting."""
     classes = [classify_bash(c, depth + 1) for c in option_values(args, ["-c", "--command"])]
     at = next((i for i, a in enumerate(args) if os.path.basename(a).lower() in DELETE_PROGRAMS), None)
     if at is not None:  # destroy as well: strict denies `strace -f rm x` as it denies `rm x`
@@ -1641,19 +1651,26 @@ def track_cd(words) -> None:
     delete operands resolve against; anything else (`cd -`, popd, a variable, a missing folder) makes it unknown. Any of
     them marks the command as changing folder. O(len(words)) plus one stat call."""
     global _SEG_CWD, _CMD_CHANGES_DIR
-    rest = list(words)
+    rest = drop_assignments(list(words))
+    prefixed = len(rest) != len(words)  # `CDPATH=/ cd home`: an assignment can steer cd
     while rest and rest[0] in ("builtin", "command"):
         rest = rest[1:]
     if not rest or os.path.basename(rest[0]) not in CD_WORDS:
+        if any(os.path.basename(w) in CD_WORDS or CHANGES_DIR.search(w) for w in words):
+            _CMD_CHANGES_DIR, _SEG_CWD = True, None  # `eval cd /`, `exec cd`, a cd inside an argument: not followed
         return
     _CMD_CHANGES_DIR = True
     args = [w for w in rest[1:] if w not in ("-L", "-P", "--")]
-    if rest[0] == "popd" or len(args) > 1 or _SEG_CWD is None:
+    if prefixed or rest[0] == "popd" or len(args) > 1 or _SEG_CWD is None:
         _SEG_CWD = None
         return
     target = args[0] if args else "~"
     if target == "-" or has_expansion(target) or has_glob(target) or SUBST in target or PSUBST in target:
         _SEG_CWD = None
+        return
+    if not target.startswith(("/", "~", "./", "../")) and target not in (".", "..") and (
+            _ENV.get("CDPATH") or os.environ.get("CDPATH") or _CMD_MENTIONS_CDPATH):
+        _SEG_CWD = None  # CDPATH may send a bare name elsewhere
         return
     if target.startswith("~"):
         target = expand_tilde(target)
@@ -3347,9 +3364,10 @@ def reason_text(mode: str, source: str, cls: str, decision: str) -> str:
                 "`ccrew update`)" + ("; only the user can add a standing approval, by typing `! ccrew decide approve "
                                      "\"<text>\" --local|--global`." if decision_file else "."))
     if cls == "locked":
-        return ("crew-guard: only the user can add a standing approval, in every mode. Do not work around it or write the "
-                "decision files yourself; the user adds one by typing `! ccrew decide approve \"<text>\" --local|--global`. "
-                "The same holds for turning the crew on or off for every project: `! ccrew on|off --global`.")
+        return ("crew-guard: only the user can add a standing approval, in every mode (`! ccrew decide approve \"<text>\" "
+                "--local|--global`); the same holds for turning the crew on or off for every project (`! ccrew on|off "
+                "--global`) and for deleting credential files from trash/ (`! ccrew cleanup --trash --apply "
+                "--include-secrets`). Do not work around it.")
     if decision == "ask" and _ASK_DELETE:
         return (f"crew-guard: {mode} mode ({where}) asks before deleting outside the project and its additional "
                 f"directories, or a path it cannot resolve before the command runs ({shown_names(_ASK_DELETE)}); "
