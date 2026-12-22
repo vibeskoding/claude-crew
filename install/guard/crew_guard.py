@@ -914,6 +914,7 @@ _LOCK_BY_VARIABLE = False  # set while classifying: a write was locked only beca
 _CMD_CHANGES_DIR = False  # the command being classified changes directory: relative script paths cannot be trusted
 _LOCKED_FILES = []  # set while classifying: claude-crew files a locked write or edit names (for the deny reason)
 _HARD_LIMIT = []  # set while classifying: what a delete would remove that no mode or setting allows (.git, home, /, ...)
+_UNRESOLVED = []  # set while classifying: deletes whose target cannot be known before the command runs
 _ASK_DELETE = []  # set while classifying: deletes outside the project and its additional directories (asked in every mode)
 _MKDIRS = []  # set while classifying: folders an earlier literal mkdir in the top-level list creates
 _INSIDE_DELETES = []  # set while classifying: delete operands judged inside the project (asked when _MAY_RELINK)
@@ -925,12 +926,12 @@ SETS_VARS = re.compile(r"(^|[\s;&|(`{])(readonly|set|\.|alias|enable|builtin)(\s
 _CMD_REPEATS = False  # the command has a loop or a function, so list order is not run order
 REPEATS = re.compile(r"(^|[\s;&|(`{])(for|while|until|select|function)(\s|$)|\(\)\s*\{")
 _SEG_CWD = None  # the folder the current segment runs in, tracked through literal cd/pushd; None when unknown
-# Programs that cannot create a link or move a path over another (H5): a later delete in the same command stays judged
-# by what exists now. Writing through a redirect creates a regular file, never a link.
-NO_RELINK = frozenset({"sed", "chmod", "chown", "chgrp", "touch", "mkdir", "echo", "printf", "cat", "tee", "grep",
-                       "egrep", "fgrep", "rg", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "date", "sleep",
-                       "uptime", "true", "false", "test", "[", "cd", "pushd", "popd", "pwd", "ls", "stat", "file",
-                       "diff", "cmp", "jq", "which", "type", "basename", "dirname", "realpath", "readlink"})
+# Programs that make links or move paths over others (H5): a later delete through such a path may land elsewhere.
+# Redirects create regular files; interpreters and scripts could delete the target themselves, so they are not counted.
+LINKERS = frozenset({"ln", "link", "mv", "cp", "rsync", "install", "rename", "tar", "bsdtar", "unzip", "7z", "7za",
+                     "cpio", "pax", "ditto", "busybox", "toybox", "patch", "rclone", "unrar", "ar", "dpkg-deb"})
+GIT_WRITES_TREE = frozenset({"checkout", "switch", "restore", "reset", "stash", "pull", "merge", "rebase", "clone",
+                             "worktree", "apply", "am", "cherry-pick", "revert", "mv", "submodule", "read-tree"})
 CD_WORDS = frozenset({"cd", "pushd", "popd"})
 _DELETE_PATHS = None  # per command: (allowed roots, protected folders, secret folders), read once (delete_paths)
 
@@ -1004,7 +1005,7 @@ def classify_bash(command, depth: int = 0) -> str:
         _CMD_CHANGES_DIR = bool(CHANGES_DIR.search(command))
         _CMD_REFERS = refers_to_guard([command.lower()])
     if DELETE_GROUP.search(command):
-        _ASK_DELETE.append("a glob group crew-guard cannot read")  # `rm -rf @(.git)`, zsh `.gi(t)`: the lexer splits them
+        _UNRESOLVED.append("a glob group crew-guard cannot read")  # `rm -rf @(.git)`, zsh `.gi(t)`: the lexer splits them
     try:
         segments, nested = Lexer(command).run()
         variables, raw_values, classes = {}, [], []
@@ -1050,7 +1051,7 @@ def classify_bash(command, depth: int = 0) -> str:
 def unreadable(command: str) -> str:
     """A command the guard cannot read is destroy; one that may run a delete program is also asked about (fail closed)."""
     if DELETE_WORD.search(command):
-        _ASK_DELETE.append("a command crew-guard cannot parse")
+        _UNRESOLVED.append("a command crew-guard cannot parse")
     return "destroy"
 
 
@@ -1122,9 +1123,24 @@ def classify_segment(seg: Segment, depth: int) -> str:
 
 
 def cannot_relink(words) -> bool:
-    """True when the segment's program cannot create a link or move a path (NO_RELINK), after leading assignments."""
+    """True unless the segment runs a program that makes links or moves paths over others (LINKERS), anywhere in its
+    words so wrappers count (`sudo ln`, `timeout 5 mv`). An interpreter or unknown script is not counted: it could delete
+    the target itself, so H5 adds nothing against it, and counting it made every `node -e ...; rm x` ask.
+    O(len(words))."""
     rest = drop_assignments(words)
-    return bool(rest) and os.path.basename(rest[0]).lower() in NO_RELINK
+    for i, word in enumerate(rest):
+        if i == 0 and (has_expansion(word) or SUBST in word or PSUBST in word):
+            return False  # `$X h ~`: the program is unknown, so it may be ln
+        name = os.path.basename(word).lower()
+        if name.startswith("g") and name[1:] in LINKERS:
+            name = name[1:]  # GNU coreutils names on macOS/BSD: gln, gmv, gcp, gtar
+        if name == "git":  # only subcommands that write the work tree can make links (checkout of a symlink, ...)
+            verb = next((w for w in rest[i + 1:] if not w.startswith("-")), "")
+            if verb in GIT_WRITES_TREE:
+                return False
+        elif name in LINKERS:
+            return False
+    return True
 
 
 def cwd_reaches_guard() -> bool:
@@ -1726,7 +1742,7 @@ def names_decide(key: str, args, heredocs) -> bool:
 # anything in it, /, a folder above them, a glob that empties or can match one of those, or a secret file is locked.
 # Any other operand outside the project and the user's or managed additionalDirectories, or one the guard cannot resolve
 # (a variable, `~-`, find's `{}`, a relative path after `cd`/`env -C`/`sudo -D`/`-execdir`, an xargs feed, a path another
-# part of the same command may create or relink), is asked about, yolo included. Only direct delete programs (also
+# part of the same command may create or relink), is asked about in strict and ask; yolo never asks. Only direct delete programs (also
 # behind wrappers, busybox, and find -exec) are checked; code that deletes keeps its class.
 DELETE_PROGRAMS = {"rm", "rmdir", "unlink", "shred", "srm"}
 EMPTIES_FOLDER = re.compile(r"^[.*?]+$")  # a last part such as `*`, `.*`, or `*.*`: everything in the folder
@@ -1756,7 +1772,7 @@ def settle_deletes() -> None:
     """H5: when another part of the command may create, move, or relink paths (in any order: lists, loops, pipes, and
     background jobs reorder), a delete operand that looked inside the project may name a link made at run time: ask."""
     if _MAY_RELINK and _INSIDE_DELETES:
-        _ASK_DELETE.extend(_INSIDE_DELETES)
+        _UNRESOLVED.extend(_INSIDE_DELETES)
         _INSIDE_DELETES.clear()
 
 
@@ -1773,7 +1789,7 @@ def delete_limit_class(key: str, args, via_xargs: bool, maybe: bool = False, har
     if not maybe:
         _DELETES_SEEN += 1
     if via_xargs and not hard_only:
-        _ASK_DELETE.append("arguments from xargs")
+        _UNRESOLVED.append("arguments from xargs")
     hits = []
     for word in delete_operands(args):
         target = delete_target(word)
@@ -1781,22 +1797,41 @@ def delete_limit_class(key: str, args, via_xargs: bool, maybe: bool = False, har
             hits.append(word)
         elif hard_only:
             continue
-        elif target is None or outside_roots(target) or outside_roots(real_target(word, target)):
+        elif target is None:
+            _UNRESOLVED.append(word)  # a variable, `~-`, a relative path after an unknown cd or launcher
+        elif outside_roots(target) or outside_roots(real_target(word, target)):
             _ASK_DELETE.append(word)  # E1: also when a link makes the real path leave the project (`link_out/*`)
         elif maybe:
             continue
-        elif (missing_part(word, target) and not made_by_mkdir(target)) or _RELINK_BEFORE:
-            _ASK_DELETE.append(word)  # created or relinked before the delete runs (earlier in the list, another call)
-        else:
+        elif (missing_part(word, target) and not made_by_mkdir(target)) or (_RELINK_BEFORE and follows_links(word)):
+            _UNRESOLVED.append(word)  # created or relinked before the delete runs (earlier in the list, another call)
+        elif follows_links(word):
             _INSIDE_DELETES.append(word)
     _HARD_LIMIT.extend(hits)
     return "locked" if hits else "read"
 
 
+def follows_links(word: str) -> bool:
+    """H5 applies only to operands rm resolves through a link made at run time: a glob (expanded inside the folder),
+    a trailing `/` or `/.`, or a path with folders before its last part. `rm x` and `rm -rf x` on a link remove the link
+    itself. O(len(word))."""
+    text = word.replace("\\", "/").rstrip()
+    return has_glob(text) or text.endswith("/") or text.endswith("/.") or "/" in text.strip("/")
+
+
 def outside_roots(path: str) -> bool:
     """True when `path` lies in none of the allowed roots (the project and the user's or managed additional
     directories). O(R)."""
-    return not any(within(path, root) for root in delete_paths()[0])
+    return not (any(within(path, root) for root in delete_paths()[0]) or update_backup(path))
+
+
+def update_backup(path: str) -> bool:
+    """True for a claude-crew update backup or something in it (<config>/backups/claude-crew-<stamp>/...): regenerable,
+    and the working agreement deletes it after a verified update. The backups folder itself is not one. O(D)."""
+    backups = posixpath.join(os.path.realpath(config_dir(_ENV)), "backups")
+    rest = posixpath.relpath(posixpath.normpath(path), backups) if path.startswith(backups + "/") else ""
+    head = rest.split("/", 1)[0]
+    return head.startswith("claude-crew-") and not has_glob(head) and head not in ("claude-crew-",)
 
 
 def real_target(word: str, target: str) -> str:
@@ -1865,7 +1900,7 @@ def find_start_limit(key: str, args, tails) -> str:
     if not deletes and not self_delete:
         return "read"
     if self_delete or any(not any(FIND_PLACEHOLDER.search(w) for w in t) for t in deletes):
-        _ASK_DELETE.append("the paths find or fd deletes")
+        _UNRESOLVED.append("the paths find or fd deletes")
     if key == "find":
         starts = args[:next((i for i, a in enumerate(args) if a[:1] in "-(!"), len(args))] or ["."]
     else:
@@ -3371,10 +3406,15 @@ def reason_text(mode: str, source: str, cls: str, decision: str) -> str:
                 "--local|--global`); the same holds for turning the crew on or off for every project (`! ccrew on|off "
                 "--global`) and for deleting credential files from trash/ (`! ccrew cleanup --trash --apply "
                 "--include-secrets`). Do not work around it.")
-    if decision == "ask" and _ASK_DELETE:
+    if decision == "deny" and mode == "yolo" and _UNRESOLVED:
+        return (f"crew-guard: yolo mode ({where}) blocks a delete whose target it cannot know before the command runs "
+                f"({shown_names(_UNRESOLVED)}): a variable, an unknown cd or launcher, xargs or find feeding rm, or a path "
+                "another part of the command may create or relink. Rewrite it with literal paths (absolute, or after a "
+                "literal cd), in a separate command; do not work around it.")
+    if decision == "ask" and (_ASK_DELETE or _UNRESOLVED):
         return (f"crew-guard: {mode} mode ({where}) asks before deleting outside the project and its additional "
-                f"directories, or a path it cannot resolve before the command runs ({shown_names(_ASK_DELETE)}); "
-                "this holds in every mode.")
+                f"directories, or a path it cannot resolve before the command runs "
+                f"({shown_names(_ASK_DELETE + _UNRESOLVED)}); yolo does not ask.")
     if decision == "deny":
         return (f"crew-guard: {mode} mode ({where}) blocks this {cls} operation. Do not work around it; "
                 f"only the user can change the mode, with `ccrew mode <strict|ask|yolo> --local|--global`. "
@@ -3396,9 +3436,15 @@ def shown_word(word: str) -> str:
     return SAFE_VAR_MARK.sub(lambda m: "${" + m.group(1) + "}", word).replace(SUBST, "$(...)").replace(PSUBST, "<(...)")
 
 
-def with_delete_floor(decision):
-    """A delete outside the project is asked about in every mode: an allow (or no decision) becomes ask."""
-    return "ask" if _ASK_DELETE and decision in (None, "allow") else decision
+def with_delete_floor(decision, mode: str):
+    """strict and ask: a delete outside the project, or one whose target cannot be known before it runs, is asked about.
+    yolo never asks (the user's rule): a delete outside the project with a known target runs, and one whose target
+    cannot be known is denied (fail closed, so indirection cannot reach a hard limit; a deny is not a prompt)."""
+    if decision not in (None, "allow"):
+        return decision
+    if mode == "yolo":
+        return "deny" if _UNRESOLVED else decision
+    return "ask" if (_ASK_DELETE or _UNRESOLVED) else decision
 
 
 def output(decision, reason, context=None) -> str:
@@ -3421,7 +3467,7 @@ def run(stdin_text: str, env: dict):
     global _CURRENT_MODE, _CWD, _LOCK_BY_VARIABLE
     try:
         _LOCK_BY_VARIABLE = False
-        for found in (_LOCKED_FILES, _HARD_LIMIT, _ASK_DELETE):
+        for found in (_LOCKED_FILES, _HARD_LIMIT, _ASK_DELETE, _UNRESOLVED):
             found.clear()
         reset_delete_state()
         cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else env.get("PWD", "")
@@ -3434,7 +3480,7 @@ def run(stdin_text: str, env: dict):
         if runaway:
             return output("deny", runaway, warning), 0
         cls = classify(data.get("tool_name"), data.get("tool_input"))
-        decision = with_delete_floor(decide(mode, cls, data.get("permission_mode")))
+        decision = with_delete_floor(decide(mode, cls, data.get("permission_mode")), mode)
         if decision is None and not warning:
             return "", 0
         return output(decision, reason_for(mode, source, cls, decision, note) if decision else None, warning), 0

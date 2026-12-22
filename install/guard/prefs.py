@@ -435,7 +435,7 @@ DELETE_RULES = {
                   "only rm, rmdir, unlink, shred, and srm commands. It locks .git and any folder that holds one, the "
                   "project root and every folder above it, the home folder and the config folder (also ~/.claude when "
                   "the config folder is elsewhere), /, secret folders (~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, ~/.docker, "
-                  "~/.config/gh, gcloud, op) and secret files. It asks before deleting outside the project, a target it "
+                  "~/.config/gh, gcloud, op) and secret files. In strict and ask it asks (yolo instead denies an unknown target and runs a known one) before deleting outside the project, a target it "
                   "cannot resolve, or a delete that follows a command that may create or move paths. It does not check "
                   "find -delete, rsync --delete, git clean, mv, deletes by code, or a delete program behind a variable, "
                   "so do not use them on what those limits protect."),

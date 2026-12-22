@@ -2480,13 +2480,12 @@ class StandingApprovalTests(RunCallFixture):
                     inner = self.run_call("Bash", {"command": command}, "bypassPermissions")
                     self.assertEqual(inner["permissionDecision"], "allow")
                     self.assertNotEqual(guard.classify_bash(command), LOCKED)
-            # v0.4.0: a delete whose target the guard cannot resolve may lie outside the project, so it is asked about in
-            # every mode (test_hard_limits); it is still not locked
+            # v0.4.5: a delete whose target the guard cannot resolve is asked about in strict and ask; yolo denies it (no prompt)
             for command in ("rm $f", 'rm "$f"', 'for f in *.log; do rm "$f"; done', "rm -f $TMPDIR/*.o", 'rm -- "$f"',
                             "rm $(ls)"):
                 with self.subTest(command=command):
                     inner = self.run_call("Bash", {"command": command}, "bypassPermissions")
-                    self.assertEqual(inner["permissionDecision"], "ask")
+                    self.assertEqual(inner["permissionDecision"], "deny")
                     self.assertNotEqual(guard.classify_bash(command), LOCKED)
 
     def test_a_write_to_a_variable_is_still_locked_when_the_command_names_the_config_or_runtime(self):

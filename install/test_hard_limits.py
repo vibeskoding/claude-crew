@@ -43,7 +43,14 @@ class GuardFixture(unittest.TestCase):
         managed = mock.patch.object(guard, "MANAGED_SETTINGS_DIRS", (str(self.root / "managed"),), create=True)
         managed.start()  # never the machine's /etc/claude-code
         self.addCleanup(managed.stop)
+        if self.FLOOR_IN_YOLO:  # these tests check what the delete floor flags; strict and ask turn it into ask
+            real_floor = guard.with_delete_floor
+            floor = mock.patch.object(guard, "with_delete_floor", lambda decision, mode: real_floor(decision, "ask"))
+            floor.start()
+            self.addCleanup(floor.stop)
         self.mode("yolo")
+
+    FLOOR_IN_YOLO = True
 
     def mode(self, mode: str) -> None:
         path = self.cfg / "claude-crew" / "mode.json"
@@ -504,6 +511,7 @@ class EverydayCommandTests(GuardFixture):
         self.cache.mkdir(parents=True)
         (self.cache / "run-all.sh").write_text("x")
         (self.proj / "src" / "build").mkdir(parents=True)
+        (self.cfg / "backups" / "claude-crew-20261222-124341+0700").mkdir(parents=True)
 
     def test_everyday_commands_are_allowed_in_yolo(self):
         for command in (
@@ -513,7 +521,9 @@ class EverydayCommandTests(GuardFixture):
                 f"cd {self.cache} && rm -f run-final.done", "cd src && rm -rf build/*", "cd src/build && rm -f a.o",
                 f"cd {self.proj} && rm -rf src/build", "mkdir -p out && touch out/a && rm -f out/a",
                 "echo hi > tmp.txt && rm tmp.txt", "sed -i s/a/b/ src/x && rm -f src/x.bak", "rm -f build.log; npm test",
-                "rm -rf src/build && ln -s /tmp t", "cd src; rm -f x.o; cd ..; rm -f y.o", "pushd src && rm -f x.o && popd"):
+                "rm -rf src/build && ln -s /tmp t", "cd src; rm -f x.o; cd ..; rm -f y.o", "pushd src && rm -f x.o && popd",
+                "git show HEAD:a.js > src/zz.js && timeout 60 node -e 'x' ; rm src/zz.js; git status --short",
+                "python3 gen.py && rm -f out.txt", "./script.sh && rm -rf src/build/*", f"rm -rf {self.cfg}/backups/claude-crew-20261222-124341+0700"):
             with self.subTest(command=command):
                 self.assertEqual(self.bash(command)[0], "allow")
 
@@ -521,11 +531,43 @@ class EverydayCommandTests(GuardFixture):
         for command in ('"cd" / && rm -rf home', "builtin cd / && rm -rf home", "command cd ~ && rm -rf Documents",
                         "cd / && rm -rf home/x", "cd .. && rm -rf proj", "cd - && rm -rf x", "cd $D && rm -rf x",
                         "popd && rm -rf x", "ln -s ~ h && rm -rf h/*", "mv a b && rm -rf b/*",
-                        "for i in 1 2; do rm -rf hh/*; ln -s ~ hh; done", "./script.sh && rm -rf src/build/*",
+                        "for i in 1 2; do rm -rf hh/*; ln -s ~ hh; done",
                         "cd /tmp && rm -rf x", "cd ~ && rm -rf .ssh", "cd src/missing && rm -f a",
-                        "rm -rf h/* & ln -sfn ~ h", "rm -rf src/build/* | ln -sfn ~ src/build"):
+                        "rm -rf h/* & ln -sfn ~ h", "rm -rf src/build/* | ln -sfn ~ src/build",
+                        "sudo ln -s ~ src/l && rm -rf src/l/", f"rm -rf {self.cfg}/backups",
+                        f"rm -rf {self.cfg}/backups/claude-crew-*"):
             with self.subTest(command=command):
                 self.assertIn(self.bash(command)[0], ("ask", "deny"))
+
+
+class YoloNeverAsksTests(GuardFixture):
+    """v0.4.5, the user's rule: yolo shows no yes/no prompt at all. A delete the floor would ask about runs; a hard limit
+    still denies (a deny is not a prompt)."""
+    FLOOR_IN_YOLO = False
+
+    def test_yolo_allows_a_known_target_outside_the_project(self):
+        for command in ("rm -rf /tmp/x", f"rm -rf {self.root}/other/x"):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command)[0], "allow")
+
+    def test_yolo_denies_a_target_it_cannot_know_instead_of_asking(self):
+        for command in ("cd - && rm -rf x", "ln -s ~ h && rm -rf h/*", "rm -rf $X", "chroot / rm -rf etc",
+                        'eval cd / && rm -rf home', "find . -exec rm {} +"):
+            with self.subTest(command=command):
+                decision, reason = self.bash(command)
+                self.assertEqual(decision, "deny")
+                self.assertIn("literal paths", reason)
+
+    def test_yolo_still_denies_hard_limits(self):
+        for command in ("rm -rf ~", "rm -rf /", "rm -rf .git", f"rm -rf {self.proj}"):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command)[0], "deny")
+
+    def test_strict_and_ask_keep_the_floor(self):
+        self.mode("ask")
+        self.assertEqual(self.bash("rm -rf /tmp/x")[0], "ask")
+        self.mode("strict")
+        self.assertIn(self.bash("rm -rf /tmp/x")[0], ("ask", "deny"))
 
 
 class LauncherFolderTests(GuardFixture):
