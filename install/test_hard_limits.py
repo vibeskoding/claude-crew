@@ -541,7 +541,11 @@ class LauncherFolderTests(GuardFixture):
         for command in ("chroot / rm -rf home", "systemd-run --working-directory=/ rm -rf home",
                         "nsenter --wd=/ rm -rf home", "bwrap --chdir / rm -rf home", "strace -f rm -rf src",
                         "eval cd / && rm -rf home", "eval 'cd /' ; rm -rf home", "CDPATH=/ cd home && rm -rf *",
-                        "export CDPATH=/; cd home && rm -rf x", "X=1 cd / && rm -rf home"):
+                        "export CDPATH=/; cd home && rm -rf x", "X=1 cd / && rm -rf home",
+                        'export CDP""ATH=/; cd home && rm -rf x', "export CDP\\ATH=/; cd home && rm -rf x",
+                        "source ./env.sh; cd home && rm -rf x", ". ./env.sh; cd home && rm -rf x",
+                        "set -a; cd home && rm -rf x", "readonly CD=1; cd home && rm -rf x",
+                        "declare -x CDP''ATH=/; cd home && rm -rf x"):
             with self.subTest(command=command):
                 self.assertIn(self.bash(command)[0], ("ask", "deny"))
 

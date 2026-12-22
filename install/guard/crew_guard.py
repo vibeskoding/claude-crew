@@ -920,7 +920,8 @@ _INSIDE_DELETES = []  # set while classifying: delete operands judged inside the
 _MAY_RELINK = False  # set while classifying: a segment other than a delete may create, move, or relink paths (H5)
 _DELETES_SEEN = 0  # delete programs checked so far in this command: tells a delete segment from any other
 _RELINK_BEFORE = False  # H5: a segment earlier in the top-level list may create or relink paths
-_CMD_MENTIONS_CDPATH = False  # the command names CDPATH, which can send `cd name` elsewhere
+_CMD_MENTIONS_CDPATH = False  # the command names CDPATH or may set variables out of sight (see classify_bash)
+SETS_VARS = re.compile(r"(^|[\s;&|(`{])(readonly|set|\.|alias|enable|builtin)(\s|$)|(?<![A-Za-z_\"'\\])[A-Za-z_]+[\"'\\][A-Za-z_\"'\\]*=")  # O(n)
 _CMD_REPEATS = False  # the command has a loop or a function, so list order is not run order
 REPEATS = re.compile(r"(^|[\s;&|(`{])(for|while|until|select|function)(\s|$)|\(\)\s*\{")
 _SEG_CWD = None  # the folder the current segment runs in, tracked through literal cd/pushd; None when unknown
@@ -997,7 +998,9 @@ def classify_bash(command, depth: int = 0) -> str:
     global _CMD_CHANGES_DIR, _CMD_REFERS, _CMD_REPEATS, _CMD_MENTIONS_CDPATH
     if depth == 0:
         _CMD_REPEATS = bool(REPEATS.search(command)) or delete_runs_concurrently(command)
-        _CMD_MENTIONS_CDPATH = "CDPATH" in command
+        # CDPATH can send `cd name` elsewhere; it may be set out of sight (export CDP""ATH=/, source, set -a, readonly,
+        # `.`), so any construct that can set a variable counts, not only the literal name
+        _CMD_MENTIONS_CDPATH = "CDPATH" in command or bool(REASSIGNS.search(command) or SETS_VARS.search(command))
         _CMD_CHANGES_DIR = bool(CHANGES_DIR.search(command))
         _CMD_REFERS = refers_to_guard([command.lower()])
     if DELETE_GROUP.search(command):
