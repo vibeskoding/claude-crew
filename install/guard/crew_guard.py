@@ -1799,14 +1799,16 @@ def delete_limit_class(key: str, args, via_xargs: bool, maybe: bool = False, har
             continue
         elif target is None:
             _UNRESOLVED.append(word)  # a variable, `~-`, a relative path after an unknown cd or launcher
-        elif outside_roots(target) or outside_roots(real_target(word, target)):
-            _ASK_DELETE.append(word)  # E1: also when a link makes the real path leave the project (`link_out/*`)
-        elif maybe:
-            continue
-        elif (missing_part(word, target) and not made_by_mkdir(target)) or (_RELINK_BEFORE and follows_links(word)):
-            _UNRESOLVED.append(word)  # created or relinked before the delete runs (earlier in the list, another call)
-        elif follows_links(word):
-            _INSIDE_DELETES.append(word)
+        elif not maybe and ((missing_part(word, target) and not made_by_mkdir(target))
+                            or (_RELINK_BEFORE and follows_links(word))):
+            # created or relinked before the delete runs (earlier in the list, another call): unknown now, inside the
+            # project or outside it (`ln -s ~ /tmp/h && rm -rf /tmp/h/*`), so judged before the outside check
+            _UNRESOLVED.append(word)
+        else:
+            if outside_roots(target) or outside_roots(real_target(word, target)):
+                _ASK_DELETE.append(word)  # E1: also when a link makes the real path leave the project (`link_out/*`)
+            if not maybe and follows_links(word):
+                _INSIDE_DELETES.append(word)  # H5 bookkeeping for nested relinkers, inside or outside the project
     _HARD_LIMIT.extend(hits)
     return "locked" if hits else "read"
 

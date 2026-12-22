@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Version | 0.4.5 |
+| Version | 0.4.6 |
 | Agents | 36 in 8 categories. Model and effort come from the profile in effect (`ccrew profile`; see [Profiles](#profiles)); the frontmatter holds `balanced` |
 | Skills | 187, including `operating-principles` (preloaded by every agent), `orchestration` (the main-session playbook), the `ccrew-*` command skills (`ccrew-status`, `ccrew-update`, `ccrew-decide`, `ccrew-sessions` to move or delete sessions, `ccrew-cleanup` to free disk, `ccrew-progress` for where are we), and `reverse-engineering` (re-implement, fork, or reach parity with another product) |
 | Install | One prompt to Claude Code (`SETUP.md`) into a project or globally; or load the folder as a plugin |
@@ -952,6 +952,7 @@ MIT. See [LICENSE](LICENSE).
 ## Changelog
 | Version | Date | Change |
 |---|---|---|
+| 0.4.6 | 2026-12-22 | **Fix.** crew-guard judges whether a delete target is made or relinked before it runs (a missing folder on the path, or a link or move earlier in the command) before the outside-the-project check, so `ln -s ~ /tmp/h && rm -rf /tmp/h/*` is denied in yolo (asked in strict and ask) instead of running. |
 | 0.4.5 | 2026-12-22 | **Fix.** yolo never shows a yes/no prompt: a delete outside the project with a known target runs, and one whose target the guard cannot know (a variable, an unknown cd or launcher, xargs or find feeding rm, a path made or relinked earlier) is denied with a hint to use literal paths; strict and ask still ask; the hard limits deny in every mode. H5 counts only programs that make links or move paths (ln, mv, cp, rsync, tar, unzip, patch, `git checkout`/`reset`/...), not interpreters, and only for operands rm resolves through a link (globs, trailing `/`, folders before the last part). claude-crew update backups (`<config>/backups/claude-crew-<stamp>`) can be deleted without a prompt. |
 | 0.4.4 | 2026-12-22 | **New.** `ccrew-profile`, `ccrew-delegate`, and `ccrew-delete` skills: show or switch each setting from a slash command. |
 | 0.4.3 | 2026-12-22 | **Fix.** crew-guard: `cd <bare name>` is followed only when nothing in the command can set CDPATH out of sight (export, declare, source, `.`, set, readonly, a quoted or escaped assignment); otherwise later relative deletes are asked. |

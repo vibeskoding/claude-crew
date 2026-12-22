@@ -546,12 +546,15 @@ class YoloNeverAsksTests(GuardFixture):
     FLOOR_IN_YOLO = False
 
     def test_yolo_allows_a_known_target_outside_the_project(self):
+        (self.root / "other").mkdir()
         for command in ("rm -rf /tmp/x", f"rm -rf {self.root}/other/x"):
             with self.subTest(command=command):
                 self.assertEqual(self.bash(command)[0], "allow")
 
     def test_yolo_denies_a_target_it_cannot_know_instead_of_asking(self):
         for command in ("cd - && rm -rf x", "ln -s ~ h && rm -rf h/*", "rm -rf $X", "chroot / rm -rf etc",
+                        "ln -s ~ /tmp/hh-v046 && rm -rf /tmp/hh-v046/*", "mv a /tmp/zz-v046 && rm -rf /tmp/zz-v046/",
+                        "rm -rf /tmp/missing-v046/sub/*",
                         'eval cd / && rm -rf home', "find . -exec rm {} +"):
             with self.subTest(command=command):
                 decision, reason = self.bash(command)
