@@ -78,7 +78,7 @@ WATCH_HOOK_TIMEOUT_S = 10
 UPDATE_STATE = "update.json"                # <runtime>/update.json: policy, repository, last check, last result
 UPDATE_POLICIES = ("auto", "notify", "off")
 UPDATE_HOOK_TIMEOUT_S = 10
-DEFAULT_UPDATE_REPO = "https://github.com/ifundeasy/claude-crew.git"
+DEFAULT_UPDATE_REPO = "https://github.com/vibeskoding/claude-crew.git"
 # Skills renamed between releases: old name -> new name. Kept here, not in categories.json, because it is migration
 # history that every later release must still know (a user can update from any earlier one); the table is inert
 # until the source ships the new skill and no longer ships the old one. Never remove an entry.

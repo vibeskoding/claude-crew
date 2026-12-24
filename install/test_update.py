@@ -750,5 +750,137 @@ class CliTests(Base):
         self.assertEqual((out.returncode, out.stdout, out.stderr), (0, "", ""))
 
 
+NEW_REPO = "https://github.com/vibeskoding/claude-crew.git"
+OLD_FORMS = ("https://github.com/ifundeasy/claude-crew.git", "https://github.com/ifundeasy/claude-crew",
+             "https://github.com/ifundeasy/claude-crew/", "https://github.com/ifundeasy/claude-crew.git/",
+             "git@github.com:ifundeasy/claude-crew.git", "git@github.com:ifundeasy/claude-crew",
+             "https://github.com/IfundEasy/claude-crew.git", "git@github.com:IFUNDEASY/claude-crew.git",
+             "https://GitHub.com/ifundeasy/Claude-Crew")
+KEPT_FORMS = ("https://github.com/someone/claude-crew.git", "git@github.com:someone/claude-crew.git",
+              "https://github.com/ifundeasy/claude-crew-fork.git", "https://github.com/ifundeasy/other.git",
+              "https://github.com/ifundeasy/claude-crew.gitx", "https://github.com/ifundeasy/claude-crew//",
+              "https://gitlab.com/ifundeasy/claude-crew.git", "https://github.com/ifundeasy/claude-cr\u0435w.git",
+              "https://github.com/ifundea\u017fy/claude-crew.git",
+              "https://github.com/xifundeasy/claude-crew.git", "https://github.com.evil/ifundeasy/claude-crew.git",
+              "https://github.com/ifundeasy/claude-crew.git\n", " https://github.com/ifundeasy/claude-crew.git",
+              NEW_REPO, "file:///srv/mirror/claude-crew.git", "")
+CURRENT = {"status": "current", "from": "0.4.6", "to": "0.4.6", "tag": "v0.4.6"}
+
+
+class RepoMoveTests(Base):
+    """The one-time rewrite of the pre-move default repository. `attempt` is stubbed: no network, no clone."""
+
+    def run_now(self, runtime):
+        seen = []
+
+        def fake_attempt(_runtime, repo, *_args):
+            seen.append(repo)
+            return dict(CURRENT)
+
+        with mock.patch.object(update, "attempt", side_effect=fake_attempt):
+            result = update.run_update(runtime, cache=self.cache, now=NOW, apply=False)
+        return result, seen[0] if seen else None
+
+    def fresh_install(self, repo, **kwargs) -> Path:
+        if self.tmp.joinpath("proj").exists():
+            shutil.rmtree(self.tmp / "proj")
+        return self.make_install(repo, **kwargs)
+
+    def test_new_default_is_the_org_repository_in_both_entry_points(self):
+        spec_i = importlib.util.spec_from_file_location("claude_crew_installer", GUARD_DIR.parent / "install.py")
+        installer = importlib.util.module_from_spec(spec_i)
+        spec_i.loader.exec_module(installer)
+        self.assertEqual((update.DEFAULT_REPO, installer.DEFAULT_UPDATE_REPO), (NEW_REPO, NEW_REPO))
+        self.assertEqual(update.new_state()["repo"], NEW_REPO)
+
+    def test_every_old_form_is_rewritten_saved_and_used(self):
+        pending = {"status": "available", "from": "0.4.6", "to": "0.4.7", "reported": True}
+        for old in OLD_FORMS:
+            with self.subTest(repo=old):
+                runtime = self.fresh_install(old, policy="notify", last_result=pending)
+                result, used = self.run_now(runtime)
+                self.assertEqual(used, NEW_REPO)
+                self.assertEqual(result["repo_moved"], {"from": old, "to": NEW_REPO})
+                state = self.state()
+                self.assertEqual((state["repo"], state["policy"]), (NEW_REPO, "notify"))
+                self.assertEqual(state["last_result"]["repo_moved"], {"from": old, "to": NEW_REPO})
+                self.assertEqual([p.name for p in runtime.iterdir() if p.name.endswith(".tmp")], [])
+
+    def test_other_urls_are_left_exactly_as_they_are(self):
+        for repo in KEPT_FORMS:
+            with self.subTest(repo=repo):
+                runtime = self.fresh_install(repo)
+                result, used = self.run_now(runtime)
+                self.assertNotIn("repo_moved", result)
+                self.assertEqual(self.state()["repo"], repo)
+                self.assertEqual(used, repo if update.valid_repo(repo) else NEW_REPO)
+
+    def test_a_non_string_or_missing_repo_is_left_as_it_is(self):
+        for value in (5, None, ["https://github.com/ifundeasy/claude-crew.git"], {"url": "x"}):
+            with self.subTest(repo=value):
+                runtime = self.fresh_install(value)
+                result, used = self.run_now(runtime)
+                self.assertNotIn("repo_moved", result)
+                self.assertEqual((self.state()["repo"], used), (value, NEW_REPO))
+        runtime = self.fresh_install("x")
+        state = self.state()
+        del state["repo"]
+        (runtime / "update.json").write_text(json.dumps(state))
+        result, used = self.run_now(runtime)
+        self.assertNotIn("repo_moved", result)
+        self.assertNotIn("repo", self.state())
+        self.assertEqual(used, NEW_REPO)
+
+    def test_the_rewrite_happens_once(self):
+        runtime = self.make_install(OLD_FORMS[0])
+        first, _ = self.run_now(runtime)
+        second, used = self.run_now(runtime)
+        self.assertIn("repo_moved", first)
+        self.assertNotIn("repo_moved", second)
+        self.assertEqual((self.state()["repo"], used), (NEW_REPO, NEW_REPO))
+
+    def test_a_corrupt_or_missing_file_keeps_todays_behaviour(self):
+        for content in ("\x00\x01 not json", "[]", '"https://github.com/ifundeasy/claude-crew.git"', None):
+            with self.subTest(content=content):
+                runtime = self.fresh_install("x")
+                if content is None:
+                    (runtime / "update.json").unlink()
+                else:
+                    (runtime / "update.json").write_text(content)
+                result, used = self.run_now(runtime)
+                self.assertNotIn("repo_moved", result)
+                self.assertEqual(used, NEW_REPO)
+                self.assertEqual(self.state()["repo"], NEW_REPO)  # record() writes a fresh state, as before
+
+    def test_a_busy_run_does_not_rewrite(self):
+        runtime = self.make_install(OLD_FORMS[4])
+        with update.single_run(runtime) as held:
+            self.assertTrue(held)
+            result, used = self.run_now(runtime)
+        self.assertEqual((result, used), ({"status": "busy"}, None))
+        self.assertEqual(self.state()["repo"], OLD_FORMS[4])
+
+    def test_now_prints_the_move_once(self):
+        runtime = self.make_install(OLD_FORMS[0], policy="off")
+        outputs = []
+        for _ in range(2):
+            buffer = io.StringIO()
+            with mock.patch.object(update, "attempt", return_value=dict(CURRENT)), contextlib.redirect_stdout(buffer):
+                code = update.main(["--runtime", str(runtime), "--cache", str(self.cache), "now", "--check"])
+            self.assertEqual(code, 0)
+            outputs.append(buffer.getvalue())
+        self.assertIn(f"Update source moved: {OLD_FORMS[0]} → {NEW_REPO}", outputs[0])
+        self.assertEqual(outputs[0].count("Update source moved"), 1)
+        self.assertNotIn("Update source moved", outputs[1])
+        self.assertIn("is up to date", outputs[1])
+
+    def test_moved_line_ignores_a_malformed_field(self):
+        for value in (None, "x", ["a"], 5):
+            with self.subTest(value=value):
+                self.assertIsNone(update.moved_line({"repo_moved": value}))
+        line = update.moved_line({"repo_moved": {"from": "a\nb", "to": NEW_REPO}})
+        self.assertEqual(line, f"Update source moved: a b → {NEW_REPO}")
+
+
 if __name__ == "__main__":
     unittest.main()

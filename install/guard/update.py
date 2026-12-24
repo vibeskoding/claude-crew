@@ -10,10 +10,12 @@
 
 Only release tags `vMAJOR.MINOR.PATCH` count; pre-releases, junk tags, and branches never do. State lives next to
 this file, in `update.json` (policy, repository, last check, last result); `update.lock` is the single-run lock
-and `update.log` the output of the last background runs. Nothing here deletes a file. The update itself is the
-installer of the downloaded release (`install.py --mode combine`), which verifies SHA256SUMS, backs up first, and keeps
-files the user changed. The installer's notes (the first 5, sanitized; the rest as a count) are kept in the result and
-shown by `now` and the SessionStart report. Standard library only; Python 3.8+.
+and `update.log` the output of the last background runs. A stored repository that is the pre-move default
+(github.com/ifundeasy/claude-crew) is rewritten once to DEFAULT_REPO, and `now` prints that move. Nothing here
+deletes a file. The update itself is the installer of the downloaded release (`install.py --mode combine`), which
+verifies SHA256SUMS, backs up first, and keeps files the user changed. The installer's notes (the first 5, sanitized;
+the rest as a count) are kept in the result and shown by `now` and the SessionStart report. Standard library only;
+Python 3.8+.
 """
 from __future__ import annotations
 
@@ -27,7 +29,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT_REPO = "https://github.com/ifundeasy/claude-crew.git"
+DEFAULT_REPO = "https://github.com/vibeskoding/claude-crew.git"
+# The repository moved from github.com/ifundeasy to github.com/vibeskoding. A stored repo that is the old default, in
+# any form the installer could have written (HTTPS with or without .git or a trailing slash, or SSH), is rewritten to
+# DEFAULT_REPO once; any other URL, such as a fork, is left as it is. Matched with fullmatch; GitHub names ignore case.
+MOVED_REPO_RE = re.compile(r"(?:https://github\.com/|git@github\.com:)ifundeasy/claude-crew(?:\.git)?/?", re.IGNORECASE | re.ASCII)
 TAG_RE = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")  # matched with fullmatch: no suffix, no newline
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 POLICIES = ("auto", "notify", "off")
@@ -200,6 +206,19 @@ def save_state(runtime: Path, state: dict) -> None:
     os.replace(tmp, path)
 
 
+def migrate_repo(runtime: Path, state: dict):
+    """Rewrite a stored repo that is the pre-move default to DEFAULT_REPO and save the state atomically.
+
+    Returns the old URL when it rewrote it, else None (another URL, a missing or non-string repo). O(len(repo)) time.
+    """
+    old = state.get("repo")
+    if not isinstance(old, str) or not MOVED_REPO_RE.fullmatch(old):
+        return None
+    state["repo"] = DEFAULT_REPO
+    save_state(runtime, state)
+    return old
+
+
 def read_manifest(runtime: Path):
     try:
         data = json.loads((runtime.parent / MANIFEST).read_text(encoding="utf-8-sig"))
@@ -362,13 +381,17 @@ def run_update(runtime: Path, cache=None, now=None, apply: bool = True) -> dict:
     """
     now = now or now_local()
     cache = cache or default_cache()
-    state = load_state(runtime) or new_state()
-    repo = state.get("repo") if valid_repo(state.get("repo")) else DEFAULT_REPO
     try:
         with single_run(runtime) as held:
             if not held:
                 return {"status": "busy"}
+            state = load_state(runtime)
+            moved = migrate_repo(runtime, state) if state is not None else None
+            state = state or new_state()
+            repo = state.get("repo") if valid_repo(state.get("repo")) else DEFAULT_REPO
             result = attempt(runtime, repo, cache, now, apply)
+            if moved:
+                result["repo_moved"] = {"from": moved, "to": DEFAULT_REPO}
             result["at"] = iso(now)
             record(runtime, result, now)
             return result
@@ -489,9 +512,20 @@ def cmd_latest_tag(args) -> int:
     return 0
 
 
+def moved_line(result: dict):
+    """The one line naming a rewritten update source, or None. Shown by `now`, so update.log records it once."""
+    moved = result.get("repo_moved")
+    if not isinstance(moved, dict):
+        return None
+    return one_line(f"Update source moved: {moved.get('from', '?')} → {moved.get('to', '?')}")
+
+
 def cmd_now(args) -> int:
     result = run_update(args.runtime, args.cache, apply=not args.check)
     print(describe(result))
+    moved = moved_line(result)
+    if moved:
+        print(moved)
     return {"busy": 3}.get(result["status"], 1 if result["status"] in ("failed", "unreachable", "skipped") else 0)
 
 

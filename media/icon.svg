@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Final: penguin crew, chibi. Lead (headset, scarf) in front; builder (hard hat, wrench, tool belt) and
+       reviewer (round glasses, bow tie, clipboard) behind. Crisp flat shapes only: no blur, glow, or opacity.
+       Original artwork. -->
+  <defs>
+    <clipPath id="tile">
+      <rect x="16" y="16" width="480" height="480" rx="96"/>
+    </clipPath>
+
+    <!-- base penguin, feet at the origin: big round head, soft round body, stubby flippers and feet -->
+    <path id="pg-flip-r" d="M68 -112 C 98 -102, 114 -72, 110 -48 C 107 -38, 97 -40, 92 -50 C 86 -68, 78 -84, 68 -92 Z"/>
+    <path id="pg-flip-l" d="M-68 -112 C -98 -102, -114 -72, -110 -48 C -107 -38, -97 -40, -92 -50 C -86 -68, -78 -84, -68 -92 Z"/>
+    <g id="pg-silhouette">
+      <use xlink:href="#pg-flip-r" href="#pg-flip-r"/>
+      <use xlink:href="#pg-flip-l" href="#pg-flip-l"/>
+      <ellipse cx="0" cy="-70" rx="82" ry="80"/>
+      <circle cx="0" cy="-200" r="78"/>
+    </g>
+    <!-- white front: heart-shaped face flowing into the belly -->
+    <path id="pg-front-white" d="M0 -204 C 12 -236, 64 -240, 64 -192 C 64 -166, 54 -148, 46 -136
+             C 60 -112, 64 -86, 60 -58 C 56 -20, 32 0, 0 0 C -32 0, -56 -20, -60 -58
+             C -64 -86, -60 -112, -46 -136 C -54 -148, -64 -166, -64 -192 C -64 -240, -12 -236, 0 -204 Z"/>
+    <g id="pg-face">
+      <ellipse cx="27" cy="-186" rx="12" ry="15" fill="#0c0d18"/>
+      <ellipse cx="-27" cy="-186" rx="12" ry="15" fill="#0c0d18"/>
+      <circle cx="23" cy="-192" r="5" fill="#ffffff"/>
+      <circle cx="-31" cy="-192" r="5" fill="#ffffff"/>
+      <circle cx="31" cy="-180" r="2.2" fill="#ffffff"/>
+      <circle cx="-23" cy="-180" r="2.2" fill="#ffffff"/>
+      <!-- cheek shade: fill comes from the use, one step darker than that penguin's face -->
+      <ellipse cx="47" cy="-160" rx="11" ry="6.5"/>
+      <ellipse cx="-47" cy="-160" rx="11" ry="6.5"/>
+      <path d="M-12 -168 Q 0 -174 12 -168 Q 6 -153 0 -151 Q -6 -153 -12 -168 Z" fill="#ffb347" stroke="#ffb347" stroke-width="3" stroke-linejoin="round"/>
+    </g>
+    <g id="pg-feet" fill="#ffb347">
+      <ellipse cx="26" cy="6" rx="21" ry="9"/>
+      <ellipse cx="-26" cy="6" rx="21" ry="9"/>
+    </g>
+    <g id="pg-flip-lines" fill="#0c0d18" stroke="#2a2f5c" stroke-width="3" stroke-linejoin="round">
+      <use xlink:href="#pg-flip-r" href="#pg-flip-r"/>
+      <use xlink:href="#pg-flip-l" href="#pg-flip-l"/>
+    </g>
+
+    <!-- lead / orchestrator: headset with mic, scarf -->
+    <g id="pg-lead">
+      <use xlink:href="#pg-feet" href="#pg-feet"/>
+      <use xlink:href="#pg-silhouette" href="#pg-silhouette" fill="#0c0d18"/>
+      <use xlink:href="#pg-front-white" href="#pg-front-white" fill="#eef3fb"/>
+      <use xlink:href="#pg-flip-lines" href="#pg-flip-lines"/>
+      <use xlink:href="#pg-face" href="#pg-face" fill="#d3dae8"/>
+      <!-- scarf: neck band and hanging tail -->
+      <path d="M-70 -142 Q 0 -112 70 -142 L 72 -118 Q 0 -86 -72 -118 Z" fill="#ff7f3f"/>
+      <path d="M26 -112 L 46 -56 L 70 -64 L 52 -120 Z" fill="#ff7f3f"/>
+      <path d="M38 -80 L 60 -88 M 33 -94 L 55 -102" stroke="#ffb347" stroke-width="4" stroke-linecap="round"/>
+      <!-- headset (crew red): band with stitch dots, ear cups with a highlight, mic boom -->
+      <path d="M-80 -204 A 82 82 0 0 1 80 -204" fill="none" stroke="#c8223c" stroke-width="11" stroke-linecap="round"/>
+      <g fill="#f0707f">
+        <circle cx="-58" cy="-244" r="2.6"/>
+        <circle cx="-21" cy="-265" r="2.6"/>
+        <circle cx="21" cy="-265" r="2.6"/>
+        <circle cx="58" cy="-244" r="2.6"/>
+      </g>
+      <rect x="-94" y="-222" width="26" height="44" rx="12" fill="#c8223c"/>
+      <rect x="68" y="-222" width="26" height="44" rx="12" fill="#c8223c"/>
+      <rect x="-89" y="-215" width="5" height="20" rx="2.5" fill="#f0707f"/>
+      <rect x="73" y="-215" width="5" height="20" rx="2.5" fill="#f0707f"/>
+      <path d="M-82 -182 Q -76 -140 -34 -140" fill="none" stroke="#c8223c" stroke-width="7" stroke-linecap="round"/>
+      <circle cx="-30" cy="-140" r="9" fill="#0c0d18"/>
+    </g>
+
+    <!-- builder: hard hat, wrench, tool belt -->
+    <g id="pg-builder">
+      <use xlink:href="#pg-feet" href="#pg-feet"/>
+      <use xlink:href="#pg-silhouette" href="#pg-silhouette" fill="#3a4178" stroke="#3a4178" stroke-width="7" stroke-linejoin="round"/>
+      <use xlink:href="#pg-silhouette" href="#pg-silhouette" fill="#0c0d18"/>
+      <use xlink:href="#pg-front-white" href="#pg-front-white" fill="#d9dfea"/>
+      <use xlink:href="#pg-flip-lines" href="#pg-flip-lines"/>
+      <use xlink:href="#pg-face" href="#pg-face" fill="#c0c8d8"/>
+      <!-- tool belt -->
+      <rect x="-80" y="-46" width="160" height="17" rx="8" fill="#ffb347"/>
+      <rect x="-11" y="-50" width="22" height="25" rx="5" fill="#ffd23f"/>
+      <!-- wrench held by the outer flipper -->
+      <path d="M-96 -54 L -114 -112" stroke="#d9dfea" stroke-width="11" stroke-linecap="round"/>
+      <circle cx="-116" cy="-120" r="14" fill="#d9dfea"/>
+      <rect x="-121" y="-140" width="10" height="18" fill="#1d2140" transform="rotate(-18 -116 -120)"/>
+      <!-- hard hat: dome, ridge, brim -->
+      <path d="M-66 -238 C -66 -282, -36 -302, 0 -302 C 36 -302, 66 -282, 66 -238 Z" fill="#ffd23f"/>
+      <rect x="-9" y="-304" width="18" height="66" rx="7" fill="#ffb347"/>
+      <rect x="-86" y="-246" width="172" height="16" rx="8" fill="#ffd23f"/>
+    </g>
+
+    <!-- reviewer: round glasses, bow tie, clipboard -->
+    <g id="pg-reviewer">
+      <use xlink:href="#pg-feet" href="#pg-feet"/>
+      <use xlink:href="#pg-silhouette" href="#pg-silhouette" fill="#3a4178" stroke="#3a4178" stroke-width="7" stroke-linejoin="round"/>
+      <use xlink:href="#pg-silhouette" href="#pg-silhouette" fill="#0c0d18"/>
+      <use xlink:href="#pg-front-white" href="#pg-front-white" fill="#d9dfea"/>
+      <use xlink:href="#pg-flip-lines" href="#pg-flip-lines"/>
+      <use xlink:href="#pg-face" href="#pg-face" fill="#c0c8d8"/>
+      <!-- glasses -->
+      <g fill="none" stroke="#0c0d18" stroke-width="6">
+        <circle cx="27" cy="-186" r="23"/>
+        <circle cx="-27" cy="-186" r="23"/>
+        <path d="M-5 -190 Q 0 -196 5 -190"/>
+      </g>
+      <!-- bow tie -->
+      <path d="M0 -128 L -32 -144 L -32 -110 Z M 0 -128 L 32 -144 L 32 -110 Z" fill="#c8223c" stroke="#c8223c" stroke-width="6" stroke-linejoin="round"/>
+      <g fill="#f0707f">
+        <circle cx="-22" cy="-133" r="3.6"/>
+        <circle cx="-17" cy="-118" r="3.6"/>
+        <circle cx="22" cy="-133" r="3.6"/>
+        <circle cx="17" cy="-118" r="3.6"/>
+      </g>
+      <circle cx="0" cy="-128" r="9" fill="#c8223c"/>
+      <!-- clipboard held by the outer flipper -->
+      <g transform="rotate(12 104 -80)">
+        <rect x="80" y="-118" width="50" height="64" rx="7" fill="#ffb347"/>
+        <rect x="87" y="-108" width="36" height="48" rx="3" fill="#eef3fb"/>
+        <rect x="95" y="-124" width="20" height="12" rx="4" fill="#0c0d18"/>
+        <path d="M94 -86 L 102 -78 L 116 -96" fill="none" stroke="#ff7f3f" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+    </g>
+  </defs>
+
+  <rect x="20" y="20" width="472" height="472" rx="92" fill="#1d2140"/>
+  <g clip-path="url(#tile)">
+    <!-- orange stars, scattered: four sizes, no symmetry, clear of hats and heads -->
+    <!-- all stars sit inside the 40 px safe margin (x 64..448, y >= 64) -->
+    <path d="M100 82 Q100 98 116 98 Q100 98 100 114 Q100 98 84 98 Q100 98 100 82 Z" fill="#ff7f3f"/>
+    <path d="M182 71 Q182 78 189 78 Q182 78 182 85 Q182 78 175 78 Q182 78 182 71 Z" fill="#ff7f3f"/>
+    <path d="M236 150 Q236 160 246 160 Q236 160 236 170 Q236 160 226 160 Q236 160 236 150 Z" fill="#ff7f3f"/>
+    <path d="M296 78 Q296 92 310 92 Q296 92 296 106 Q296 92 282 92 Q296 92 296 78 Z" fill="#ff7f3f"/>
+    <!-- hero star above the reviewer: 2x the largest star, lighter gold, solid inner highlight -->
+    <path d="M362 118 Q362 152 396 152 Q362 152 362 186 Q362 152 328 152 Q362 152 362 118 Z" fill="#ffc35a"/>
+    <path d="M362 138 Q362 152 376 152 Q362 152 362 166 Q362 152 348 152 Q362 152 362 138 Z" fill="#ffe7ad"/>
+    <path d="M432 80 Q432 86 438 86 Q432 86 432 92 Q432 86 426 86 Q432 86 432 80 Z" fill="#ff7f3f"/>
+    <path d="M82 202 Q82 208 88 208 Q82 208 82 214 Q82 208 76 208 Q82 208 82 202 Z" fill="#ff7f3f"/>
+
+    <!-- snow bank -->
+    <ellipse cx="256" cy="640" rx="340" ry="230" fill="#2f3466"/>
+
+    <!-- the crew, scaled 0.84 about the front penguin's feet and lifted 16 px, so every edge keeps a >= 40 px margin -->
+    <g transform="translate(256 460) scale(0.84) translate(-256 -476)">
+      <ellipse cx="132" cy="430" rx="66" ry="9" fill="#262b55"/>
+      <ellipse cx="380" cy="430" rx="66" ry="9" fill="#262b55"/>
+      <ellipse cx="256" cy="476" rx="84" ry="12" fill="#262b55"/>
+
+      <!-- back row: smaller and higher -->
+      <use xlink:href="#pg-builder" href="#pg-builder" transform="translate(132 426) scale(0.76)"/>
+      <use xlink:href="#pg-reviewer" href="#pg-reviewer" transform="translate(380 426) scale(0.76)"/>
+
+      <!-- front: crisp gap in the sky colour, then the lead -->
+      <use xlink:href="#pg-silhouette" href="#pg-silhouette" transform="translate(256 468) scale(0.92)" fill="#1d2140" stroke="#1d2140" stroke-width="13" stroke-linejoin="round"/>
+      <use xlink:href="#pg-lead" href="#pg-lead" transform="translate(256 468) scale(0.92)"/>
+    </g>
+  </g>
+  <rect x="20" y="20" width="472" height="472" rx="92" fill="none" stroke="#2f3466" stroke-width="8"/>
+</svg>

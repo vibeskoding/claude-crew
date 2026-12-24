@@ -4,20 +4,22 @@
 
 | | |
 |---|---|
-| Version | 0.4.6 |
+| Version | 0.4.7 |
 | Agents | 36 in 8 categories. Model and effort come from the profile in effect (`ccrew profile`; see [Profiles](#profiles)); the frontmatter holds `balanced` |
 | Skills | 187, including `operating-principles` (preloaded by every agent), `orchestration` (the main-session playbook), the `ccrew-*` command skills (`ccrew-status`, `ccrew-update`, `ccrew-decide`, `ccrew-sessions` to move or delete sessions, `ccrew-cleanup` to free disk, `ccrew-progress` for where are we), and `reverse-engineering` (re-implement, fork, or reach parity with another product) |
 | Install | One prompt to Claude Code (`SETUP.md`) into a project or globally; or load the folder as a plugin |
 | Language | English in every file; replies in English, or in the user's language through `CLAUDE.local.md` |
 | Status | Built and verified 2026-11-29 |
 
-If claude-crew helps you, star [the repository](https://github.com/ifundeasy/claude-crew) so others can find it, and fork it to build your own crew.
+If claude-crew helps you, star [the repository](https://github.com/vibeskoding/claude-crew) so others can find it, and fork it to build your own crew.
+
+> The repository moved to [github.com/vibeskoding/claude-crew](https://github.com/vibeskoding/claude-crew) on 2026-12-25. Old URLs redirect, and installs migrate their update source automatically on their next update run.
 
 ## Install
 Ask Claude Code, in any session:
 
 ```text
-install claude setup from https://raw.githubusercontent.com/ifundeasy/claude-crew/main/SETUP.md
+install claude setup from https://raw.githubusercontent.com/vibeskoding/claude-crew/main/SETUP.md
 ```
 
 This command never changes: `main` always means "the newest release". `SETUP.md`:
@@ -31,7 +33,7 @@ Unreleased commits on `main` are never installed.
 To pin a version, put a release tag or a commit SHA in the URL instead of `main`. Auto-update never moves a pin:
 
 ```text
-install claude setup from https://raw.githubusercontent.com/ifundeasy/claude-crew/v0.3.0/SETUP.md
+install claude setup from https://raw.githubusercontent.com/vibeskoding/claude-crew/v0.3.0/SETUP.md
 ```
 
 Requirements: `git` 2.18 or later, Python 3.8 or later (`python3` on PATH, for the permission guard and the updater), and Claude Code 2.1.295 or later.
@@ -891,6 +893,7 @@ claude-crew/
 ├── scripts/release.py           writes SHA256SUMS
 ├── SHA256SUMS                   checksums of every file the installer reads
 ├── LICENSE                      MIT
+├── NOTICE.md                    copyright, trademarks, interoperability, privacy
 └── README.md
 ```
 
@@ -914,7 +917,7 @@ claude-crew/
 |---|---|---|
 | Catalog consistency | `python3 scripts/check-catalog.py` | Every table skill exists; names match folders; required sections and standard lines present; links resolve; no orphan skills; no collision-prone references; skill descriptions of 250 characters or fewer; every `agent-crew:` reference names an existing agent or skill; every agent has a routing row; README agent and skill counts match; no fields plugins ignore. Exits 1 on any issue |
 | Plugin validation | `claude plugin validate .` | Manifest and components load |
-| Installer tests | `python3 -m unittest discover -s install -p 'test_*.py'` | 1,818 tests: installer (294: fresh, combine, replace, update, restore safety, rollback, lock, symlinks, managed blocks, line endings and BOM, machine limits, guard, update, decision-mode, and watchdog hooks, skill-rename migration, symlink-safe removals, project mode files, SETUP.md rules), guard (399: 206 in the main suite, including every bypass from the appsec reviews, plus runaway shells 46, stopping the session's own processes 41, alias and function definitions 7, a verb behind `--` 9, rebinding 11, indirection 10, programs that run programs 2, paths carried by options 3, and delete hard limits 64), ccrew (35), updater (71, local bare repository, installer notes), session mover (116), agent watchdog (161), cleanup (90 plus 21 independent QA tests: temporary repositories and a fake Docker engine, one negative test per review finding), progress (117: status words, ID patterns, roll-up, commit tokens and ranges, pace, cumulative estimates and working-day maths, discovery, control characters, read-only proof, temporary repositories and a fixed clock), decision mode (140: scope precedence, set and show, approve and revoke validation, corrupt files, hook, atomic 0600 writes, project and global installs, git-tracked local files, the auto-mode ask gate), crew switch (102: scopes and precedence, prompt words, the Agent, Skill, and schedule gate, name resolution, schedule stores, hooks in both scopes), GPU probe (198: renderer decisions per vendor, candidates per OS, arch, container, and WSL, hybrid preference, cache key and validation, timeouts, modes, CI, util parsers; fake machines and a fake Playwright package, no browser), profile, delegation threshold, and delete mode (73: scope precedence, the agent hook's fill and fail-open, effortLevel writes, SessionStart lines, shadow warnings, the change log, the group table against the frontmatter), agent rules (1: a weakened security control is NO-GO) |
+| Installer tests | `python3 -m unittest discover -s install -p 'test_*.py'` | 1,827 tests: installer (294: fresh, combine, replace, update, restore safety, rollback, lock, symlinks, managed blocks, line endings and BOM, machine limits, guard, update, decision-mode, and watchdog hooks, skill-rename migration, symlink-safe removals, project mode files, SETUP.md rules), guard (399: 206 in the main suite, including every bypass from the appsec reviews, plus runaway shells 46, stopping the session's own processes 41, alias and function definitions 7, a verb behind `--` 9, rebinding 11, indirection 10, programs that run programs 2, paths carried by options 3, and delete hard limits 64), ccrew (35), updater (80, local bare repository, installer notes), session mover (116), agent watchdog (161), cleanup (90 plus 21 independent QA tests: temporary repositories and a fake Docker engine, one negative test per review finding), progress (117: status words, ID patterns, roll-up, commit tokens and ranges, pace, cumulative estimates and working-day maths, discovery, control characters, read-only proof, temporary repositories and a fixed clock), decision mode (140: scope precedence, set and show, approve and revoke validation, corrupt files, hook, atomic 0600 writes, project and global installs, git-tracked local files, the auto-mode ask gate), crew switch (102: scopes and precedence, prompt words, the Agent, Skill, and schedule gate, name resolution, schedule stores, hooks in both scopes), GPU probe (198: renderer decisions per vendor, candidates per OS, arch, container, and WSL, hybrid preference, cache key and validation, timeouts, modes, CI, util parsers; fake machines and a fake Playwright package, no browser), profile, delegation threshold, and delete mode (73: scope precedence, the agent hook's fill and fail-open, effortLevel writes, SessionStart lines, shadow warnings, the change log, the group table against the frontmatter), agent rules (1: a weakened security control is NO-GO) |
 | Guard end to end | `python3 install/e2e_guard.py` | 14 checks on real Claude Code (claude -p, haiku): each mode with read, destroy, and secret calls; default strict; the model cannot loosen the mode; a broken guard blocks every call; a mode switch reaches a running session |
 | Checksums | `python3 scripts/release.py --check` | `SHA256SUMS` matches the files |
 | Runtime probe | `claude -p --plugin-dir . --model haiku -- "Delegate to agent-crew:<agent> …"` asking for the model used, skills visible, and instruction conflicts | The alias resolves to the newest model, every table skill is visible, no conflicting instructions |
@@ -947,11 +950,12 @@ At build time all 36 agents were probed: every one resolved to the expected mode
 - `ccrew profile` is all or nothing: it checks the settings file and `prefs.json` first, writes `effortLevel`, then the profile, and restores the settings file if the second write fails. It refuses to write through a symlinked settings file (a dotfiles link, either scope) or a project `.claude` folder whose real path leaves the project; it exits 1 and prints the `effortLevel` line to set by hand.
 
 ## License
-MIT. See [LICENSE](LICENSE).
+MIT, Copyright (c) 2026 Vibeskoding. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
 
 ## Changelog
 | Version | Date | Change |
 |---|---|---|
+| 0.4.7 | 2026-12-25 | **Moved to github.com/vibeskoding/claude-crew.** The repository now lives in the Vibeskoding organisation; old URLs (HTTPS, SSH, web) redirect. Installs keep updating with no action: `ccrew update` rewrites a stored update source that is the old address to the new one, once, and says so. Licence stays MIT, copyright Vibeskoding, with a new `NOTICE.md`. New icon: a penguin crew (lead with headset, builder, reviewer), `.claude-plugin/icon.png`, source in `media/icon.svg`. |
 | 0.4.6 | 2026-12-22 | **Fix.** crew-guard judges whether a delete target is made or relinked before it runs (a missing folder on the path, or a link or move earlier in the command) before the outside-the-project check, so `ln -s ~ /tmp/h && rm -rf /tmp/h/*` is denied in yolo (asked in strict and ask) instead of running. |
 | 0.4.5 | 2026-12-22 | **Fix.** yolo never shows a yes/no prompt: a delete outside the project with a known target runs, and one whose target the guard cannot know (a variable, an unknown cd or launcher, xargs or find feeding rm, a path made or relinked earlier) is denied with a hint to use literal paths; strict and ask still ask; the hard limits deny in every mode. H5 counts only programs that make links or move paths (ln, mv, cp, rsync, tar, unzip, patch, `git checkout`/`reset`/...), not interpreters, and only for operands rm resolves through a link (globs, trailing `/`, folders before the last part). claude-crew update backups (`<config>/backups/claude-crew-<stamp>`) can be deleted without a prompt. |
 | 0.4.4 | 2026-12-22 | **New.** `ccrew-profile`, `ccrew-delegate`, and `ccrew-delete` skills: show or switch each setting from a slash command. |
