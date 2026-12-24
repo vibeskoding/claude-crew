@@ -21,7 +21,7 @@ description: Show or switch the agent profile (fast, balanced, deep): each agent
 | Everything at once (mode, decide, profile, delegate, delete) | `ccrew status` (`ccrew-status`) |
 
 ## Profiles
-`fast` favours speed (Sonnet for most roles, main session effort medium), `balanced` is the measured default, `deep` uses Opus at higher effort for hard or high-stakes work. The per-group table and its evidence are in README.md, section Profiles; `prefs.py` `PROFILE_TABLE` is the source of truth.
+`fast` favours speed (Sonnet for most roles, main session effort medium), `balanced` is the measured default, `deep` uses Opus at higher effort for hard or high-stakes work. The per-group table and its evidence are in the claude-crew repository, `docs/modes-and-switches.md`, section Profiles; `prefs.py` `PROFILE_TABLE` is the source of truth.
 
 ## Notes
 - An Agent call that passes its own `model` or `effort` keeps it; the profile fills only what is missing.

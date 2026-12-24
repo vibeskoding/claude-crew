@@ -1844,7 +1844,9 @@ class WiringTests(unittest.TestCase):
         for needle in ("CLAUDE_CREW_GPU_OPTIONS", "e.status === 4", "e.status === 5", "existsSync(runtime)", "...(base.args ?? [])", "win32"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
-        self.assertNotIn("what running the e2e suite does", (INSTALL_DIR.parent / "README.md").read_text(encoding="utf-8"))
+        for page in ("README.md", "docs/runtime-tools.md"):
+            with self.subTest(page=page):
+                self.assertNotIn("what running the e2e suite does", (INSTALL_DIR.parent / page).read_text(encoding="utf-8"))
 
     def test_the_playwright_flag_is_a_change_in_both_spellings_and_for_every_entry_point(self):
         for command in ("ccrew gpu probe --playwright /tmp/x", "ccrew gpu probe --playwright=/tmp/x",
