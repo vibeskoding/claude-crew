@@ -3405,7 +3405,16 @@ class CatalogCheck(unittest.TestCase):
                                                          "always_skills": ["operating-principles", "orchestration"]}))
         self.put("templates/CLAUDE.md", "<!-- claude-crew:begin (managed block) -->\nRules.\n<!-- claude-crew:end -->\n")
         self.put("SETUP.md", "# claude-crew: install guide for Claude Code\n")
-        self.put("README.md", "| | |\n|---|---|\n| Agents | 1 in 1 category |\n| Skills | 3, including two |\n")
+        self.put("README.md", self.README)
+
+    README = "# Readme\n\n| | |\n|---|---|\n| Agents | 1 in 1 category |\n| Skills | 3, including two |\n\n"
+
+    def put_docs(self, readme_links: str) -> None:
+        """One docs page with repeated and punctuated headings, a changelog, and README links set by the test."""
+        self.put("docs/guide.md", "[Home](../README.md)\n\n# Guide\n\n## Café & `ccrew gpu`\n\n## Repeat\n\n## Repeat\n")
+        self.put("CHANGELOG.md", "# Changelog\n")
+        self.put("LICENSE", "MIT\n")
+        self.put("README.md", self.README + readme_links)
 
     def put(self, rel: str, text: str) -> Path:
         path = self.root / rel
@@ -3470,6 +3479,42 @@ class CatalogCheck(unittest.TestCase):
         code, text = self.run_check()
         self.assertEqual(code, 1)
         self.assertIn("field hooks: is ignored", text)
+
+    GOOD_LINKS = "[Guide](docs/guide.md#café--ccrew-gpu), [again](docs/guide.md#repeat-1), [log](CHANGELOG.md), [top](#readme)\n"
+
+    def test_doc_links_anchors_and_ignored_targets_pass(self):
+        ignored = ("`[span](nope.md)` [web](https://example.com/nope.md) [mail](mailto:a@example.com) [line](LICENSE#L1)\n"
+                   "```\n[fence](nope.md#x)\n```\n~~~~\n[tilde](nope.md)\n```\n~~~~\n")
+        self.put_docs(self.GOOD_LINKS + ignored)
+        code, text = self.run_check()
+        self.assertIn("doc_links=6", text)  # 4 good + LICENSE#L1 in the README, 1 in docs/guide.md
+        self.assertIn("ISSUES: 0", text)
+        self.assertEqual(code, 0)
+
+    def test_broken_doc_links_and_anchors_are_caught(self):
+        for link, message in (("docs/missing.md", "broken link docs/missing.md"),
+                              ("docs/guide.md#nope", "broken anchor docs/guide.md#nope"),
+                              ("docs/guide.md#repeat-2", "broken anchor docs/guide.md#repeat-2"),
+                              ("#Readme", "broken anchor #Readme"),
+                              ("../outside.md", "link ../outside.md leaves the repository")):
+            with self.subTest(link=link):
+                self.put_docs(self.GOOD_LINKS + f"[bad]({link})\n")
+                code, text = self.run_check()
+                self.assertEqual(code, 1)
+                self.assertRegex(text, r"README\.md:9: " + re.escape(message))
+                self.assertIn("ISSUES: 1", text)
+
+    def test_readme_must_link_every_docs_page_and_the_changelog(self):
+        for drop, message in (("[Guide](docs/guide.md#café--ccrew-gpu), [again](docs/guide.md#repeat-1), ", "does not link docs/guide.md"),
+                              ("[log](CHANGELOG.md), ", "does not link CHANGELOG.md")):
+            with self.subTest(message=message):
+                self.put_docs(self.GOOD_LINKS.replace(drop, ""))
+                guide = self.root / "docs/guide.md"  # a link from another page does not count
+                guide.write_text("[log](../CHANGELOG.md) [index](../README.md)\n" + guide.read_text(encoding="utf-8"), encoding="utf-8")
+                code, text = self.run_check()
+                self.assertEqual(code, 1)
+                self.assertIn(f"README.md: {message}", text)
+                self.assertIn("ISSUES: 1", text)
 
 
 class SetupDoc(unittest.TestCase):

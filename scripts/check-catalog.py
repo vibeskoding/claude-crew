@@ -2,13 +2,16 @@
 """Catalog consistency checks for the claude-crew plugin.
 
 Run from the repository root: python3 scripts/check-catalog.py [root]
-Exits 1 when it finds an issue or a consistency issue, 0 otherwise.
+Exits 1 when it finds an issue or a consistency issue, 0 otherwise. Issues include broken relative links and
+anchors in the root and docs/ Markdown pages, and docs/ pages or CHANGELOG.md that README.md does not link.
 """
 import importlib.util
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
+from urllib.parse import unquote
 
 P = 'agent-crew:'
 PREFIX_PLACEHOLDERS = ('<name>', '<agent>')
@@ -23,6 +26,13 @@ STD = ["Load a skill with the Skill tool before doing its task. Load only what t
        "5. Produce the deliverable and check it against the skill's quality checklist.",
        "6. Report in the operating-principles format. Save durable learnings to memory."]
 IGNORED_FIELDS = ('hooks:', 'mcpServers:', 'permissionMode:', 'initialPrompt:', 'thinking:')
+DOC_GLOBS = ('*.md', 'docs/*.md')
+FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+CODE_SPAN = re.compile(r'(`+).+?\1')
+DOC_LINK = re.compile(r'\]\(\s*<?([^)\s>]*)>?(?:\s+[^)]*)?\)')
+HEADING = re.compile(r'^ {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$')
+HTML_ANCHOR = re.compile(r'<a\s[^>]*\b(?:name|id)="([^"]+)"')
+URL_SCHEME = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*:')  # http:, https:, mailto:, and any other URL scheme
 
 
 def read(path: Path) -> str:
@@ -151,6 +161,89 @@ def check_readme_counts(root: Path, n_agents: int, n_skills: int) -> list:
     return out
 
 
+def prose_lines(text: str):
+    """(line number, line) for every line outside fenced code blocks."""
+    fence = None
+    for n, line in enumerate(text.splitlines(), 1):
+        m = FENCE.match(line)
+        if fence is None and m:
+            fence = m.group(1)
+        elif fence is not None and m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line[m.end():].strip():
+            fence = None
+        elif fence is None:
+            yield n, line
+
+
+def slug(heading: str) -> str:
+    """GitHub heading anchor: link and HTML markup dropped, lowercase, letters, marks, numbers, '_' and '-' kept,
+    every space to '-'."""
+    text = re.sub(r'<[^>]+>', '', re.sub(r'!?\[([^\]]*)\]\([^)]*\)', r'\1', heading)).lower()
+    kept = (c for c in text if c in ' -' or unicodedata.category(c)[0] in 'LMN' or unicodedata.category(c) == 'Pc')
+    return ''.join(kept).replace(' ', '-')
+
+
+def anchors(path: Path) -> set:
+    """Anchors a Markdown file defines: heading slugs (repeats get -1, -2, ... as on GitHub) and <a name|id>."""
+    seen, out = {}, set()
+    for _, line in prose_lines(read(path)):
+        out.update(HTML_ANCHOR.findall(line))
+        m = HEADING.match(line)
+        if not m:
+            continue
+        s = slug(m.group(1))
+        out.add(f'{s}-{seen[s]}' if s in seen else s)
+        seen[s] = seen.get(s, 0) + 1
+    return out
+
+
+def doc_links(path: Path):
+    """(line number, target) for every relative link outside code spans and fences."""
+    for n, line in prose_lines(read(path)):
+        for target in DOC_LINK.findall(CODE_SPAN.sub('', line)):
+            if target and not URL_SCHEME.match(target):
+                yield n, target
+
+
+# Complexity: O(B) time for B bytes of the checked pages and their link targets (each target's anchors are
+# read once and cached), O(A + L) space for A anchors and L links.
+def check_doc_links(root: Path):
+    """Relative links in the root and docs/ pages resolve inside the repository, anchors match a heading,
+    and README.md links every docs/ page and CHANGELOG.md. Returns (issues, links checked)."""
+    base, readme, cache, issues, checked, from_readme = root.resolve(), root / 'README.md', {}, [], 0, set()
+    for page in sorted({p for g in DOC_GLOBS for p in root.glob(g) if p.is_file()}):
+        for n, target in doc_links(page):
+            checked += 1
+            path, _, anchor = (unquote(part) for part in target.partition('#'))
+            dest = page if not path else root / path.lstrip('/') if path.startswith('/') else page.parent / path
+            rel = repo_path(base, dest)
+            if rel is None:
+                issues.append(f'{page}:{n}: link {target} leaves the repository')
+                continue
+            if page == readme:
+                from_readme.add(rel)
+            if not dest.exists():
+                issues.append(f'{page}:{n}: broken link {target}')
+                continue
+            if anchor and dest.suffix == '.md':
+                if rel not in cache:
+                    cache[rel] = anchors(dest)
+                if anchor not in cache[rel]:
+                    issues.append(f'{page}:{n}: broken anchor {target}')
+    for need in sorted(root.glob('docs/*.md')) + [root / 'CHANGELOG.md']:
+        rel = repo_path(base, need)
+        if need.is_file() and rel not in from_readme:
+            issues.append(f'{readme}: does not link {rel}')
+    return issues, checked
+
+
+def repo_path(base: Path, path: Path):
+    """The path relative to the resolved repository root, POSIX style, or None when it lies outside."""
+    try:
+        return path.resolve().relative_to(base).as_posix()
+    except ValueError:
+        return None
+
+
 def check_installer_catalog(root: Path, skills: dict, agents: list) -> list:
     out = []
     cat = json.loads(read(root / 'install/categories.json'))
@@ -194,8 +287,9 @@ def main(argv) -> int:
     skills = {p.parent.name: p for p in root.glob('skills/*/SKILL.md')}
     agents = sorted(p.stem for p in root.glob('agents/*.md'))
     used = {}
-    issues = check_skills(skills, used) + check_agents(root, skills, used) + check_prefix(root, skills, agents)
-    print(f'\nskills={len(skills)} agents={len(agents)}')
+    link_issues, links = check_doc_links(root)
+    issues = check_skills(skills, used) + check_agents(root, skills, used) + check_prefix(root, skills, agents) + link_issues
+    print(f'\nskills={len(skills)} agents={len(agents)} doc_links={links}')
     print('orphan skills:', [s for s in skills if s not in used] or 'none')
     print('skill usage:')
     for s, v in sorted(used.items()):
