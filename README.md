@@ -2,6 +2,8 @@
 
 # claude-crew
 
+[![Sponsor](https://img.shields.io/github/sponsors/ifundeasy?label=Sponsor)](https://github.com/sponsors/ifundeasy)
+
 **36 role-based agents** (senior level and above, modelled on an enterprise IT organisation), the **187 skills** they share, and a **working agreement** for Claude Code. The active session is the orchestrator: it plans, delegates to the agents, verifies their work, and asks the user only what evidence and agent discussion cannot settle, plus approvals for anything irreversible or outward-facing.
 
 | | |
@@ -59,4 +61,4 @@ Requirements: `git` 2.18 or later, Python 3.8 or later (`python3` on PATH, for t
 | [Changelog](CHANGELOG.md) | Changes per release, newest first |
 
 ## License
-MIT, Copyright (c) 2026 Vibeskoding. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+MIT, Copyright (c) 2026 Vibeskoding. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). Sponsoring is optional: [GitHub Sponsors](https://github.com/sponsors/ifundeasy) or [Saweria](https://saweria.co/ifundeasy).
