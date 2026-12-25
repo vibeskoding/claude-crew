@@ -62,7 +62,7 @@ Plugin agents and skills are scoped (`agent-crew:`), so they never collide with 
 ### What the installer guarantees
 - **Dry run first**: `--dry-run` prints every file it would create, update, or remove, and changes nothing.
 - **Backup before write**: every changed or removed file is stored first in `backup.zip` inside `trash/<YYYYMMDD-HHMMSS+HHMM>-claude-backup/` (project) or `~/.claude/backups/claude-crew-<YYYYMMDD-HHMMSS+HHMM>/` (global), in local time with its UTC offset. `MANIFEST.json` records file modes, symlinks, and the hash of every file as written, and the folder holds nothing Claude Code could load.
-- **Rollback**: a failed write rolls back automatically (exit code 6). One command restores a backup: `python3 install/install.py --restore <backup folder>` (add `--dry-run` to preview it). A restore never discards a file:
+- **Rollback**: a failed write rolls back automatically (exit code 6). One command restores a backup: `python3 install/install.py --restore <backup folder>` (add `--dry-run` to preview it). A restore never discards a file: A restore to a version without compiled code removes `guard-*.cache`; after a project install is removed, its cache in your config folder goes at the first write that is 30 days later.
   - a file you changed since the install is first saved into `pre-restore-<n>.zip`;
   - installed files still as written move into `parked-<n>.zip`;
   - installed files you changed, such as `settings.local.json`, stay in place.

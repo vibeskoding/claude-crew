@@ -48,7 +48,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+os.environ["CREW_GUARD_SOURCE"] = "1"  # while the next line runs: `ccrew doctor` judges the stored code, so it must not run it
 import crew_guard as guard  # noqa: E402
+del os.environ["CREW_GUARD_SOURCE"]
 
 SHIM_MARK = "# claude-crew ccrew shim"
 MIN_CLAUDE = (2, 1, 295)  # PreToolUse hooks with onFailure "block"
@@ -297,10 +299,49 @@ def claude_version():
         return None
 
 
+# What `guard_cache.py check` says -> how doctor reports it
+CODE_REPORTS = {
+    "same": ("ok", "the guard's stored code matches its source ({path})"),
+    "missing": ("warn", "no stored code for the guard and its Python ({path}): each tool call takes about 0.2 s instead of 0.05 s. "
+                        "The next session start stores it; if it does not, check that the folder is writable"),
+    "damaged": ("warn", "the guard's stored code is damaged and not used ({path}): each tool call takes about 0.2 s instead of "
+                        "0.05 s. The next session start replaces it"),
+    "open": ("warn", "the guard's stored code is not used, because another user owns it or may write it or its folder, or it cannot be "
+                     "read ({path}): each tool call takes about 0.2 s instead of 0.05 s. The next session start closes the folder to "
+                     "others and stores it again"),
+    "uncompared": ("note", "the guard's stored code belongs to its source by its hash ({path}). Its content was not compared: that needs "
+                           "Python 3.11 or later. Running claude-crew's installer again writes it anew"),
+    "different": ("FAIL", "the guard's stored code does not match its source, and the hook runs it: {path}. Delete that file (the "
+                          "guard then reads its source), run claude-crew's installer again, and find out what changed it"),
+}
+
+
+def stored_code_report(scope: str, quoted: list, target: str):
+    """(kind, line) about the compiled code that the user's own hook runs; None for a guard of an older version, which has
+    none. The guard_cache.py next to this file checks it, with the hook's Python: it reads the inspected folder and runs
+    nothing from it. A project's hook is not checked: a repository can write its settings and its files."""
+    if scope in ("project", "local"):
+        return "note", f"{scope} hook: the stored code of a project's guard is not checked, because a repository can write that guard"
+    folder = os.path.dirname(os.path.realpath(target))
+    if not os.path.isfile(os.path.join(folder, "guard_core.py")):
+        return None
+    python = quoted[0] if quoted[0] != target else sys.executable
+    try:
+        done = subprocess.run([python, "-I", str(HERE / "guard_cache.py"), "check", folder, folder], capture_output=True, text=True,
+                              timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "warn", f"the guard's stored code could not be checked: {exc}"
+    state, _, path = done.stdout.strip().partition(" ")
+    if state not in CODE_REPORTS:
+        return "warn", f"the guard's stored code could not be checked: {(done.stderr.strip().splitlines() or ['no answer'])[-1]}"
+    kind, line = CODE_REPORTS[state]
+    return kind, line.format(path=path)
+
+
 def cmd_doctor(args) -> int:
     project = project_root(Path(os.getcwd()).resolve())
     env = session_env(project)
-    problems, ok = [], []
+    problems, warnings, notes, ok = [], [], [], []
     try:
         guard.catalog()
         ok.append("catalog loads")
@@ -322,6 +363,9 @@ def cmd_doctor(args) -> int:
         for target in [q for q in quoted if q.endswith("crew_guard.py") or q.startswith("/")]:
             if not Path(os.path.expanduser(target)).is_file():
                 problems.append(f"{scope} hook in {path} points to a missing file: {target}")
+            elif target.endswith("crew_guard.py"):
+                kind, line = stored_code_report(scope, quoted, os.path.expanduser(target)) or ("", "")
+                {"ok": ok, "note": notes, "warn": warnings, "FAIL": problems}.get(kind, []).append(line)
         if hook.get("onFailure") != "block":
             problems.append(f"{scope} hook in {path} lacks onFailure \"block\": a broken guard would let calls through")
     version = claude_version()
@@ -330,7 +374,9 @@ def cmd_doctor(args) -> int:
                         "which the guard's onFailure setting needs")
     for line in ok:
         print(f"ok   {line}")
-    for line in profile_shadows(project, env, prefs_module().resolve(env, str(project))):
+    for line in notes:
+        print(f"note {line}")
+    for line in warnings + profile_shadows(project, env, prefs_module().resolve(env, str(project))):
         print(f"warn {line}")
     for line in problems:
         print(f"FAIL {line}")

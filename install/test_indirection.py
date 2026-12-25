@@ -16,6 +16,7 @@ import time
 import unittest
 
 import test_guard as base
+import guard_lexer  # registered in sys.modules by the guard that test_guard loads
 
 guard = base.guard
 
@@ -50,7 +51,7 @@ READ = [
     "echo ${!BASH_*}", "echo \"${!prefix@}\"",
     # plain expansions and plain assignments
     "echo ${x}", "echo ${x:-d}", "echo ${x:+d}", "echo ${x#p}", "echo ${x##p}", "echo ${x%p}", "echo ${x/a/b}", "echo ${#x}",
-    "echo ${x:=d}", "echo ${x=d}", "echo ${a[1]:=x}", "echo ${a[$(date)]:=x}", "echo \"${PATH:=/bin}\"", "x=${y:=z}", "echo ${x:-${y:=z}}",
+    "echo ${x:=d}", "echo ${x=d}", "echo ${a[1]:=x}", "echo ${a[$(date)]:=x}", "x=${y:=z}", "echo ${x:-${y:=z}}",
     "echo ${@}", "echo ${1}", "echo ${#}", "echo ${?}", "echo ${$}", "echo ${@:-a}", "echo ${1:-a}", "echo ${=x}", "echo ${x@Q}",
     "echo ${x@U}", "echo ${x@A}", "echo ${(U)x}", "echo ${(k)map}", "echo ${(@)arr}", "echo ${(j:,:)arr}", "echo ${${x%%/*}##*/}",
     "echo ${${(z)x}[1]}", "echo \"${x:-$(date)}\"", "echo ${x:-a}${y:-b}", "echo $! $$ $? $#", "echo $x ${x}", "echo ${x:-}",
@@ -82,7 +83,7 @@ class IndirectionTests(unittest.TestCase):
         # the near misses must not need a rule: they are a read without any of the new code paths
         for command in ("echo ${x:=d}", "echo ${!BASH*}", "typeset -i n=5"):
             with self.subTest(command=command):
-                self.assertFalse(guard.hazardous_expansion(command))
+                self.assertFalse(guard_lexer.hazardous_expansion(command))
 
     def test_the_reported_forms_are_blocked_in_strict_and_ask(self):
         for command in ("echo ${!ref}", ": ${!n:=rm}", "echo ${(P)n}", "declare -n r=aliases; r[cat]=rm", "typeset -n r=x",
@@ -97,12 +98,17 @@ class IndirectionTests(unittest.TestCase):
             ("${1:=x}", True), ("${@:=x}", True), ("${aliases[x]:=rm}", True), ("${commands=x}", True), ("${=x:=y}", True),
             ("${!prefix*}", False), ("${!prefix@}", False), ("${!arr[@]}", False), ("${!arr[*]}", False), ("${FOO:=d}", False),
             ("${FOO=d}", False), ("${a[1]:=x}", False), ("${x}", False), ("${#x}", False), ("${@}", False), ("${1:-a}", False),
+            ("${1@P}", True), ("${@@P}", True), ("${*@P}", True), ("${a[b[0]]@P}", True), ("${h[\"]\"]@P}", True), ("${(%%)x}", True),
+            ("${(%U%)x}", True), ("${aliases[\"x\"]:=rm}", True), ("${a[b[0]]:=x}", False), ("${h[\"k\"]:-v}", False), ("${(%)x}", False),
+            ("${(j.).e)x}", True), ("${(j.).%%)x}", True), ("${(s:):)x}", True), ("${(ja)aU)x}", True), ("${(j[)]U)x}", True), ("${(j)x}", True),
+            ("${(j:, :)x}", False), ("${(jaXa)x}", False), ("${(j[,])x}", False), ("${(l:10::0:)x}", False), ("${(@s.,.)x}", False),
+            ("${1@Q}", False), ("${1}@P", False), ("${@:2}", False),
             ("${x@Q}", False), ("${(U)x}", False), ("${(k)map}", False), ("${${x%%/*}##*/}", False), ("no expansion", False),
             ("", False), ("$!", False), ("${!}", True),
         ]
         for text, expected in rows:
             with self.subTest(text=text):
-                self.assertEqual(guard.hazardous_expansion(text), expected)
+                self.assertEqual(guard_lexer.hazardous_expansion(text), expected)
 
     def test_a_long_or_deeply_nested_input_is_answered_at_once_and_a_huge_expansion_fails_closed(self):
         limit = 10.0
@@ -124,13 +130,13 @@ class IndirectionTests(unittest.TestCase):
             with self.subTest(size=len(command)):
                 self.assertEqual(guard.classify_bash(command), "destroy")
         self.assertEqual(guard.classify_bash("echo ${x:-" + pad + "${y:-" + pad + "}}"), "read")  # long but plain
-        self.assertTrue(guard.hazardous_expansion("x" * 1_000 + "${!n}"))
-        self.assertFalse(guard.hazardous_expansion("x" * 1_000 + "${n}"))
+        self.assertTrue(guard_lexer.hazardous_expansion("x" * 1_000 + "${!n}"))
+        self.assertFalse(guard_lexer.hazardous_expansion("x" * 1_000 + "${n}"))
         # the window of the head match: a head outside [start, stop) is not looked at
         text = "${!a} ${b} ${!c}"
-        self.assertFalse(guard.hazardous_expansion(text, 6, 10))
-        self.assertTrue(guard.hazardous_expansion(text, 0, 6))
-        self.assertTrue(guard.hazardous_expansion(text, 11))
+        self.assertFalse(guard_lexer.hazardous_expansion(text, 6, 10))
+        self.assertTrue(guard_lexer.hazardous_expansion(text, 0, 6))
+        self.assertTrue(guard_lexer.hazardous_expansion(text, 11))
 
     def test_brace_expansion_cannot_build_an_expansion_the_raw_text_lacks(self):
         destroy = ["echo {$,}{!n}", "echo {$,x}{!n}", "echo {a,$}{!n}", "echo {$,}{(P)n}", "echo {$,}{!n:=rm}", "echo {$,}{x@P}",
@@ -139,13 +145,15 @@ class IndirectionTests(unittest.TestCase):
                     "echo {$,}'{!n}'",
                    "echo {$,{$,}}{!n}", "echo {$,}{!BASH_CMDS[@]}x{!n}", "eval 'echo {$,}{!n}'", "bash -c 'echo {$,}{!n}'",
                    "cat {$,}{!n}", "x={$,}{!n}", "for i in {$,}{!n}; do :; done"]
-        read = ["echo {a,b}{c,d}", "echo {1..3}", "echo {a..c}{1,2}", "echo ${x}{a,b}", "echo {$,}{x}", "echo {$,}{x:-d}", "echo {$,}{#x}",
-                "echo $x{a,b}", "echo {a,b}$x", "echo {$HOME,/tmp}", "echo {$,}{!BASH*}", "echo {$,}{!arr[@]}", "echo a{b,c}d",
+        read = ["echo {a,b}{c,d}", "echo {1..3}", "echo {a..c}{1,2}", "echo ${x}{a,b}", "echo $x{a,b}", "echo {a,b}$x", "echo {$HOME,/tmp}", "echo a{b,c}d",
                 "echo {,}", "echo {x}", "echo {x,y}", "echo \\{$,}{!n}", "echo '{$,}{!n}'", "echo \"{$,}\"{!n}", "echo \"{$,}{!n}\""]
+        # a `$` at the edge of an alternative always builds an expansion: harmless here, but no read (Rule U)
+        unsure = ["echo {$,}{x}", "echo {$,}{x:-d}", "echo {$,}{#x}", "echo {$,}{!BASH*}", "echo {$,}{!arr[@]}"]
         self.check(destroy, "destroy")
-        for command in read:
-            with self.subTest(command=command):
-                self.assertEqual(guard.classify_bash(command), "read")
+        for wanted, commands in {"read": read, "unknown": unsure}.items():
+            for command in commands:
+                with self.subTest(command=command):
+                    self.assertEqual(guard.classify_bash(command), wanted)
 
     def test_every_writer_with_a_variable_name_operand_checks_for_an_expansion(self):
         for key in sorted(guard.NAME_WRITERS):

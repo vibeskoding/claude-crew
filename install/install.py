@@ -57,8 +57,13 @@ PERSONAL_NOTES = ("\n## Personal notes\n<!-- Add your own notes here; the instal
                   "outside the claude-crew block. -->\n")
 MAX_AGENTS_ENV = "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"
 GUARD_DIR = "claude-crew"                   # runtime folder in the config dir: the guard hook, ccrew, the CLI catalog
-GUARD_FILES = ("crew_guard.py", "ccrew.py", "permissions.json", "update.py", "sessions.py", "agent_watch.py",
-               "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py", "prefs.py")
+# Written in this order: crew_guard.py, which every tool call runs, comes after all it loads.
+GUARD_FILES = ("guard_lazy.py", "guard_lexer.py", "guard_options.py", "guard_paths.py", "guard_vars.py", "guard_moves.py",
+               "guard_cache.py", "ccrew.py", "permissions.json", "update.py", "sessions.py", "agent_watch.py",
+               "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py", "prefs.py", "guard_core.py", "crew_guard.py")
+GUARD_CORE = "guard_core.py"                # the guard itself; a runtime folder without it has no use for a cache
+GUARD_CACHES = "guard-*.cache"              # its compiled code, in the runtime folder of the user's config (guard_cache.py)
+GUARD_CACHE_TIMEOUT_S = 60
 UPDATE_MARK = "update.py"                   # identifies the updater's SessionStart hook in settings
 DECIDE_MARK = "decide.py"                   # identifies the decision mode's SessionStart hook in settings
 DECIDE_HOOK_TIMEOUT_S = 10
@@ -93,8 +98,8 @@ GUARD_TIMEOUT_S = 10
 # v0.2 wrote these as settings rules. crew-guard covers them in every mode, so an update removes them.
 LEGACY_PERMISSIONS = {"deny": ("Read(./.env)", "Read(./.env.*)"), "ask": ("Bash(rm -rf *)", "Bash(git push *)")}
 # Catalog groups for local tools (files, text, processes, HTTP clients, claude-crew itself): not listed as resource CLIs.
-NOT_RESOURCE_CLIS = {"core-read", "rm", "dd", "find", "sed", "chmod", "kill", "sudo", "perl", "crontab", "systemctl",
-                     "service", "sort", "uniq", "tree", "yq", "shell-builtins", "curl", "wget", "httpie",
+NOT_RESOURCE_CLIS = {"core-read", "rm", "dd", "find", "read-by-options", "chmod", "kill", "sudo", "perl", "crontab",
+                     "systemctl", "service", "yq", "shell-builtins", "curl", "wget", "httpie",
                      "ccrew", "update.py", "sessions.py", "agent_watch.py", "cleanup.py", "progress.py", "decide.py", "gpu.py",
                      "prefs.py"}
 AGENT_TEAMS_ENV = "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"
@@ -1515,6 +1520,49 @@ def unit_summary(actions) -> list:
     return [{"kind": kind, "unit": unit, "files": n} for (kind, unit), n in sorted(counts.items())]
 
 
+# ---------------------------------------------------------------- the guard's compiled code
+
+def write_guard_cache(lay: Layout, src: Source, folder: Path):
+    """Store the compiled code of the guard in `folder`, made by the Python that the hook runs with; a note when the user
+    should know something, else None. The guard_cache.py of the source does it: of `folder` it only reads files, and nothing
+    in an install's target is ever run. The guard works without the cache, only slower, so nothing here fails an install."""
+    python = hook_python() if lay.scope == "global" else shutil.which("python3") or sys.executable
+    tool = src.root / "install" / "guard" / "guard_cache.py"
+    try:
+        done = subprocess.run([python, "-I", str(tool), "write", str(folder), str(lay.global_config / GUARD_DIR)], capture_output=True,
+                              text=True, timeout=GUARD_CACHE_TIMEOUT_S)
+        problem = "" if done.returncode == 0 else (done.stderr.strip().splitlines() or [f"exit code {done.returncode}"])[-1]
+    except (OSError, subprocess.SubprocessError) as exc:
+        done, problem = None, str(exc)
+    if problem:
+        return (f"The guard's compiled code could not be stored ({problem}). The guard works, but every tool call takes about "
+                "0.2 s instead of 0.05 s; `ccrew doctor` checks it.")
+    state, _, path = done.stdout.strip().partition(" ")
+    if state == "replaced":
+        return (f"The stored code of the guard did not match its source and was replaced: {path}. If you did not change it, find out "
+                "what did.")
+    return None
+
+
+def guard_folders(record: dict) -> list:
+    """The runtime folders whose guard a backup record covers."""
+    return [(Path(record["base"]) / e["path"]).parent for e in record["files"] if PurePosixPath(e["path"]).parts[-2:] == (GUARD_DIR, GUARD_MARK)]
+
+
+def drop_guard_caches(record: dict) -> None:
+    """After a restore: remove the guard's caches from a restored runtime folder whose guard, if any, does not use them. The
+    cache of a removed project install stays in the user's config folder; guard_cache.py drops it when it is 30 days old."""
+    for folder in guard_folders(record):
+        if (folder / GUARD_CORE).exists():
+            continue
+        try:
+            for path in folder.glob(GUARD_CACHES):
+                path.unlink()
+            folder.rmdir()  # only when nothing else is in it
+        except OSError:
+            pass
+
+
 # ---------------------------------------------------------------- apply and restore
 
 def backup_name(lay: Layout, stamp: str) -> str:
@@ -1786,6 +1834,19 @@ def execute_restore(backup: Path, n: int, parks, writes, result: dict) -> None:
             pass
 
 
+def hold_guard_lock(record: dict) -> Lock:
+    """The installer's lock next to the guard that a restore changes: while it is there, the guard denies a call rather than
+    judge it with half of its files. When it is held already, by this run or an interrupted one, it does that as it is."""
+    folders = guard_folders(record)
+    lock = Lock(folders[0].parent if folders else Path(record["base"]))
+    if folders and lock.config.is_dir():
+        try:
+            lock.acquire()
+        except (SetupError, OSError):
+            pass
+    return lock
+
+
 def remove_created_dirs(base: Path, record: dict) -> None:
     for rel in sorted(record.get("created_dirs", []), key=lambda r: len(PurePosixPath(r).parts), reverse=True):
         folder = base / rel
@@ -1815,7 +1876,11 @@ def restore(backup: Path, dry_run: bool = False) -> dict:
         result["saved"] = [w["rel"] for w in saves]
         result["parked"] = [p[0] for p in parks]
     else:
-        execute_restore(backup, n, parks, writes, result)
+        lock = hold_guard_lock(record)
+        try:
+            execute_restore(backup, n, parks, writes, result)
+        finally:
+            lock.release()
         remove_created_dirs(Path(record["base"]), record)
     result["counts"] = {k: len(result[k]) for k in ("restored", "saved", "parked", "kept", "unchanged")}
     return result
@@ -2142,7 +2207,15 @@ def run_install(args, src: Source, state: dict) -> int:
     planner.plan_manifest(args.scope, profile, categories, agent_teams)
     if not args.dry_run:
         created = [lay.rel(lay.config)] if lock.created_config and lay.config != lay.base else []
+        if lay.scope == "global" and not lay.runtime.exists():
+            created.append(lay.rel(lay.runtime))  # the next line makes it
+        cache_note = write_guard_cache(lay, src, src.root / "install" / "guard")  # before the files change: no call finds them without it
         state["backup"] = apply(lay, planner.actions, local_stamp(), created)
+        if lay.scope == "global" and any(a.kind == "conflict" and a.unit == "guard" for a in planner.actions):
+            # The user's own version of the guard stays. Not for a project: its files may be a stranger's, and their hash, which
+            # is no signature, could be made to equal that of the user's own guard, whose hook would then run their code.
+            cache_note = write_guard_cache(lay, src, lay.runtime)
+        planner.notes += [cache_note] if cache_note else []
     watcher = lay.rel(lay.runtime / "agent_watch.py")
     planner.notes.extend(post_apply_notes(src, lay, args.dry_run, any(
         a.rel == watcher and a.kind in ("create", "update") for a in planner.actions)))
@@ -2222,6 +2295,8 @@ def main(argv=None) -> int:
     try:
         if args.restore:
             result = restore(args.restore.resolve(), dry_run=args.dry_run)
+            if not args.dry_run:
+                drop_guard_caches(load_backup(args.restore.resolve()))
             emit(args, result, restore_lines(result))
             return EXIT_OK
         src = Source(args.source)

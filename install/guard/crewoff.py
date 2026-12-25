@@ -185,6 +185,12 @@ SCHEDULE_REASON = (
     "it to turn on later). Only the user does that: do not schedule or write those words, and do not create, change, or "
     "delete a loop.md or scheduled_tasks.json at all. Ask the user to type \"ccrew on\" as their own prompt, or to run "
     "`! ccrew on --local|--global`.")
+UNCLEAR_REASON = (
+    "claude-crew: it is not clear which file `{word}` is before the command runs, and the command also mentions .claude, "
+    "claude-crew, a loop, or a schedule, so it counts as a command that could write a loop.md or scheduled_tasks.json. Only the "
+    "user changes those, because they can turn the crew on. If you mean another file, write its whole path out in place of "
+    "`{word}`, or use the Write or Edit tool. If you do mean one of those two, stop: Ask the user to type \"ccrew on\" as their own "
+    "prompt, or to run `! ccrew on --local|--global`.")
 
 
 class UsageError(Exception):
@@ -658,32 +664,33 @@ def command_words(words: List[str]) -> List[str]:
     return words[start:]
 
 
-def store_candidate(command: str, cwd: str, depth: int = 0, hinted: Optional[bool] = None) -> bool:
+def store_candidate(command: str, cwd: str) -> bool:
     """True when a shell command names a schedule store (loop.md, scheduled_tasks.json) in any spelling the shell resolves
-    to a plain word, or writes to a word that could be one: a redirect target, or an operand of rm, unlink, mkfifo, shred,
-    tee, cp, mv, install, ln, dd, truncate, touch, rsync, sed -i, or find -delete/-exec, that is a glob, a brace expansion,
-    or holds an expansion, when the command text also names the config or a store (HINT); or runs a `sh -c` string that
-    does. Pure text, no classification. It never judges the words
-    "ccrew on", which a shell can spell a hundred ways."""
-    if names_store(command):
-        return True
-    if hinted is None:
-        hinted = HINT.search(re.sub(r"[\\'\"]", "", command)) is not None
+    to a plain word, or writes to a word that could be one (store_words). Pure text, no classification. It never judges the
+    words "ccrew on", which a shell can spell a hundred ways."""
+    return names_store(command) or bool(store_words(command, cwd))
+
+
+def store_words(command: str, cwd: str, depth: int = 0, hinted: Optional[bool] = None) -> List[str]:
+    """The words that a command writes to and that could be a schedule store: a redirect target, or an operand of rm, unlink,
+    mkfifo, shred, tee, cp, mv, install, ln, dd, truncate, touch, rsync, sed -i, or find -delete/-exec, that is one, or that is
+    a glob, a brace expansion, or holds an expansion, when the command text also names the config or a store (HINT); and those
+    of a `sh -c` string, or the whole string when it only names a store."""
     tokens = shell_tokens(command)
     if tokens is None:
-        return False
-    if any(name in " ".join(tokens).casefold() for name in SCHEDULE_FILES):
-        return True
-    after_cd = any(os.path.basename(t) in ("cd", "pushd") for t in tokens)
+        return []
+    if hinted is None:
+        hinted = HINT.search(re.sub(r"[\\'\"]", "", command)) is not None
+    after_cd, found = any(os.path.basename(t) in ("cd", "chdir", "pushd") for t in tokens), []
     for words in split_segments(tokens):
-        if segment_writes_store(words, cwd, after_cd, hinted):
-            return True
+        found += segment_store_words(words, cwd, after_cd, hinted)
         words = command_words(words)
         if depth < SHELL_DEPTH and words and os.path.basename(words[0]) in SHELLS:
             for index, word in enumerate(words[1:-1], 1):
-                if re.match(r"^-[A-Za-z]*c$", word) and store_candidate(words[index + 1], cwd, depth + 1, hinted):
-                    return True
-    return False
+                if re.match(r"^-[A-Za-z]*c$", word):
+                    text = words[index + 1]
+                    found += store_words(text, cwd, depth + 1, hinted) or ([text] if names_store(text) else [])
+    return found
 
 
 def names_store(command: str) -> bool:
@@ -704,22 +711,34 @@ def runs_code_on_store(command: str) -> bool:
     return any(words and CODE_PROGRAMS.match(os.path.basename(words[0])) for words in map(command_words, split_segments(tokens)))
 
 
-def segment_writes_store(words: List[str], cwd: str, after_cd: bool, hinted: bool) -> bool:
-    """One simple command (its words, redirections included): does a redirect target, or an operand of a writing program,
-    look like a schedule store?"""
-    for index, word in enumerate(words[:-1]):
-        if ">" in word and set(word) <= REDIRECT_CHARS and any(
-                reaches_store(part, cwd, after_cd, hinted) for part in [words[index + 1]] + re.split(r"[=:]", words[index + 1])):
-            return True
+def segment_store_words(words: List[str], cwd: str, after_cd: bool, hinted: bool) -> List[str]:
+    """The redirect targets, and the operands of a writing program, that look like a schedule store in one simple command (its
+    words, redirections included)."""
+    targets = [words[index + 1] for index, word in enumerate(words[:-1]) if ">" in word and set(word) <= REDIRECT_CHARS]
+    found = [word for word in targets if part_reaches_store(word, cwd, after_cd, hinted)]
     command = command_words(words)
     program = os.path.basename(command[0]) if command else ""
     if program not in WRITERS or (program == "sed" and not any(w.startswith(("-i", "--in-place")) for w in command)) or (
             program == "find" and not any(w in FIND_ACTIONS for w in command)):
-        return False
+        return found
     unknown_folder = after_cd or program == "find"  # find's own folder walk can reach any store
     operands = [w for i, w in enumerate(command[1:]) if not (i and set(command[i]) <= REDIRECT_CHARS | {"<"})
                 and not set(w) <= REDIRECT_CHARS | {"<"}]  # a redirect's operand is judged as a redirect target above
-    return any(reaches_store(part, cwd, unknown_folder, hinted) for word in operands for part in [word] + re.split(r"[=:]", word))
+    return found + [word for word in operands if part_reaches_store(word, cwd, unknown_folder, hinted)]
+
+
+def part_reaches_store(word: str, cwd: str, after_cd: bool, hinted: bool) -> bool:
+    """reaches_store for a word and for what stands before and after each `=` and `:` in it (`of=loop.md`, `host:loop.md`)."""
+    return any(reaches_store(part, cwd, after_cd, hinted) for part in [word] + re.split(r"[=:]", word))
+
+
+def only_writes_notes(command: str) -> bool:
+    """True when a store's name in a command is only text that it writes to another file (crew-guard's only_writes_notes). An
+    error is not a note."""
+    try:
+        return decide._import_sibling("crew_guard").only_writes_notes(command, SCHEDULE_FILES)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def classified_read(command: str) -> bool:
@@ -802,6 +821,14 @@ def scheduled_on_source(env: dict, cwd: str) -> Optional[str]:
     return None
 
 
+def store_reason(command: str, cwd: str) -> str:
+    """The reason for a denied store_candidate: which word is unclear when no target is a store by its name."""
+    words = store_words(command, cwd)
+    if not words or runs_code_on_store(command) or any(map(names_store, words)):
+        return SCHEDULE_REASON.format(what="a command that could write a loop.md or scheduled_tasks.json")
+    return UNCLEAR_REASON.format(word=decide.printable(words[0])[:80])
+
+
 def run_gate(text: str, env: dict, cwd: str) -> None:
     """PreToolUse on Agent|Task|Skill|CronCreate|ScheduleWakeup|Write|Edit|MultiEdit|Bash. In every state: deny scheduling or
     writing the words "ccrew on" (CronCreate, ScheduleWakeup, /loop, loop.md), and any Bash command that could create, change,
@@ -815,8 +842,9 @@ def run_gate(text: str, env: dict, cwd: str) -> None:
     target, scheduled, reason = tool_target(event), schedules_on(event), None
     if scheduled is not None:
         reason = SCHEDULE_REASON.format(what=scheduled)
-    elif isinstance(command, str) and store_candidate(command, where) and (runs_code_on_store(command) or not classified_read(command)):
-        reason = SCHEDULE_REASON.format(what="a command that could write a loop.md or scheduled_tasks.json")
+    elif isinstance(command, str) and store_candidate(command, where) and not only_writes_notes(command) and (
+            runs_code_on_store(command) or not classified_read(command)):
+        reason = store_reason(command, where)
     elif target is not None:
         res = resolve(env, where, session)
         if res.off and is_crew_definition(target[0], target[2], env, where):

@@ -121,10 +121,11 @@ class HiddenVerbTests(unittest.TestCase):
     def test_entries_without_subcommand_rules_are_not_affected(self):
         self.check({"rm -- -rf": "destroy", "ls -- x": "read", "cat -- x": "read", "curl -- x": "read"})
 
-    def test_an_unreadable_command_is_still_destroy(self):
-        for command in ("ccrew -- mode yolo 'x", "ccrew --foo mode $(", "git -- 'x"):
+    def test_an_unreadable_command_is_at_least_destroy(self):
+        # the raw sweep reads the first and the last without their quote, and finds the hidden verb
+        for command, wanted in {"ccrew -- mode yolo 'x": "secret", "ccrew --foo mode $(": "destroy", "git -- 'x": "secret"}.items():
             with self.subTest(command=command):
-                self.assertEqual(guard.classify_bash(command), "destroy")
+                self.assertEqual(guard.classify_bash(command), wanted)
 
 
 if __name__ == "__main__":

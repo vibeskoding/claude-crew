@@ -460,6 +460,15 @@ def run_hook(env: dict, cwd: str, runtime: Path = HERE, session=None) -> int:
     return EXIT_OK
 
 
+def store_guard_code() -> None:
+    """Session start: store the guard's compiled code when there is none for this Python (a cloned project, a new Python).
+    The PreToolUse hook never writes it. Costs nothing when it is there; any error only leaves the guard slower."""
+    try:
+        _import_sibling("guard_cache").write_when_missing()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 # ---------------------------------------------------------------- ask-gate
 
 def state_dir(env: dict) -> Path:
@@ -729,7 +738,9 @@ def main(argv: Optional[Sequence[str]] = None, env: Optional[dict] = None, cwd: 
     env = dict(os.environ if env is None else env)
     cwd = cwd or os.getcwd()
     if argv[:1] == ["hook"]:  # before anything can fail: the hook is silent on error
-        return run_hook(env, cwd, session=hook_session(read_stdin(stdin)))
+        code = run_hook(env, cwd, session=hook_session(read_stdin(stdin)))
+        store_guard_code()
+        return code
     if argv[:1] == ["ask-gate"]:
         return run_ask_gate(read_stdin(stdin), env, cwd)
     if all(a in READ_ONLY_OPTIONS for a in argv) and "--help" not in argv and "-h" not in argv:

@@ -475,6 +475,27 @@ class ApplyTests(Base):
         self.assertEqual(recorded["policy"], "auto")
         self.assertEqual(run_git("-C", str(self.clone_dir()), "rev-parse", "HEAD"), remote.c2)
 
+    def test_an_update_installs_a_guard_file_the_installed_version_never_had(self):
+        """The updater runs the installer of the downloaded release, so that release's own file list decides."""
+        repo_root = GUARD_DIR.parent.parent
+        remote = Remote(self.tmp, installer=FAKE_OK, tags=[])
+        shutil.rmtree(remote.work / "install")
+        for part in ("agents", "skills", "templates", "install", ".claude-plugin"):
+            shutil.copytree(repo_root / part, remote.work / part, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        run_git("add", "-A", cwd=remote.work)
+        run_git("commit", "-q", "-m", "release", cwd=remote.work)
+        run_git("tag", "v99.0.0", cwd=remote.work)
+        run_git("push", "-q", str(remote.bare), "--tags", cwd=remote.work)
+        for scope in ("project", "global"):
+            with self.subTest(scope=scope), mock.patch.dict(os.environ, {"HOME": str(self.tmp / "home")}):
+                runtime = self.make_install(remote.url, scope=scope)
+                manifest = json.loads((runtime.parent / ".claude-crew.json").read_text())
+                (runtime.parent / ".claude-crew.json").write_text(json.dumps(dict(manifest, profile="minimal")))
+                result = self.apply(runtime)
+                self.assertEqual(result["status"], "updated", result)
+                for name in ("guard_lexer.py", "crew_guard.py"):
+                    self.assertEqual((runtime / name).read_bytes(), (GUARD_DIR / name).read_bytes())
+
     def test_installer_notes_are_kept_sanitized_and_capped(self):
         runtime = self.make_install(Remote(self.tmp, installer=FAKE_NOTES).url)
         result = self.apply(runtime)

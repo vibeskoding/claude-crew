@@ -1169,6 +1169,43 @@ class Guard(Base):
         self.assertEqual(set(out["counts"]), {"unchanged"})
         self.assertEqual(len(guard_entries(self.settings())), 1)
 
+    def test_an_update_adds_a_guard_module_the_installed_version_never_had(self):
+        """v0.4.7 and v0.4.8 have no such module: the update creates it, owns it, and a restore takes it away again."""
+        module = "guard_lexer.py"
+        for scope, root in (("project", self.proj), ("global", self.home)):
+            with self.subTest(scope=scope):
+                self.run_cli("--profile", "minimal", scope=scope)
+                runtime, manifest_file = root / ".claude/claude-crew", root / ".claude/.claude-crew.json"
+                old_guard = b"# the guard of an earlier release\n"
+                manifest = json.loads(manifest_file.read_text())
+                [listed] = [rel for rel in manifest["files"] if rel.endswith("claude-crew/" + module)]
+                del manifest["files"][listed]
+                manifest["files"][listed.replace(module, "crew_guard.py")] = install.sha256(old_guard)
+                manifest_file.write_text(json.dumps(manifest))
+                (runtime / module).unlink()
+                (runtime / "crew_guard.py").write_bytes(old_guard)
+                code, out = self.run_cli(scope=scope)
+                self.assertEqual(code, 0)
+                kinds = [(a["path"].rpartition("/")[2], a["kind"]) for a in out["actions"]]
+                self.assertLess(kinds.index((module, "create")), kinds.index(("crew_guard.py", "update")))  # written first
+                self.assertEqual((runtime / module).read_bytes(), (SOURCE / "install/guard" / module).read_bytes())
+                self.assertIn(listed, json.loads(manifest_file.read_text())["files"])
+                code, _ = self.restore_cli(out["backup"])
+                self.assertEqual(code, 0)
+                self.assertFalse((runtime / module).exists())
+                self.assertEqual((runtime / "crew_guard.py").read_bytes(), old_guard)
+
+    def test_an_edited_guard_is_kept_whole_without_a_new_module(self):
+        """The guard's files are one unit: an edited crew_guard.py that is kept never gets half of a newer guard next to it."""
+        self.run_cli("--profile", "minimal")
+        runtime = self.proj / ".claude/claude-crew"
+        (runtime / "guard_lexer.py").unlink()
+        (runtime / "crew_guard.py").write_text("# mine\n")
+        code, _ = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual((runtime / "crew_guard.py").read_text(), "# mine\n")
+        self.assertFalse((runtime / "guard_lexer.py").exists())
+
     def test_global_install_uses_an_absolute_path(self):
         code, out = self.run_cli("--profile", "minimal", scope="global")
         self.assertEqual(code, 0)
@@ -1338,6 +1375,80 @@ class Guard(Base):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads((self.proj / ".claude/settings.json").read_text()), {"model": "opus"})
         self.assertFalse((self.proj / ".claude/claude-crew.local.json").exists())
+
+
+class GuardCache(Base):
+    """The guard's compiled code: the script of the source writes it, and nothing in the target is ever run."""
+
+    def started(self, scope: str, *args, source: Path = SOURCE) -> list:
+        """The guard_cache.py commands of an install, without running them."""
+        real, found = install.subprocess.run, []
+
+        def run(command, *more, **options):
+            if any(str(word).endswith("guard_cache.py") for word in command):
+                found.append([str(word) for word in command])
+                return subprocess.CompletedProcess(command, 0, "written x\n", "")
+            return real(command, *more, **options)
+        with mock.patch.object(install.subprocess, "run", side_effect=run):
+            code, _ = self.run_cli("--profile", "minimal", *args, scope=scope, source=source)
+        self.assertEqual(code, 0)
+        return found
+
+    def test_it_reads_the_source_and_writes_to_the_users_config(self):
+        guard = SOURCE / "install" / "guard"
+        for scope in ("global", "project"):
+            with self.subTest(scope=scope):
+                (command,) = self.started(scope)
+                self.assertEqual(command[1:], ["-I", str(guard / "guard_cache.py"), "write", str(guard), str(self.home / ".claude" / "claude-crew")])
+
+    def test_a_target_with_its_own_files_runs_none_of_them(self):
+        """A checkout may bring its own guard_cache.py and guard; the installer keeps the changed files and never starts them."""
+        for scope, root in (("project", self.proj), ("global", self.home)):
+            self.started(scope)
+            folder, mark = root / ".claude" / "claude-crew", self.tmp / f"ran-{scope}"
+            for name in ("guard_cache.py", "crew_guard.py", "guard_lexer.py", "json.py"):
+                (folder / name).write_text(f"open({str(mark)!r}, 'a').close()\n")
+            with self.subTest(scope=scope):
+                commands = self.started(scope)
+                self.assertEqual({command[2] for command in commands}, {str(SOURCE / "install" / "guard" / "guard_cache.py")})
+                # Only the user's own changed guard is compiled as well, never a project's: the hash is no signature
+                self.assertEqual([command[4] for command in commands][1:], [str(folder)] if scope == "global" else [])
+                self.run_cli(scope=scope)  # and really run
+                self.assertFalse(mark.exists())
+
+    def test_a_dry_run_writes_none(self):
+        self.assertEqual(self.started("global", "--dry-run"), [])
+        self.assertFalse((self.home / ".claude").exists())
+
+    def test_an_install_that_cannot_store_it_works_and_says_so(self):
+        real = install.subprocess.run
+        for case in (OSError("no such program"), subprocess.TimeoutExpired("x", 60), subprocess.CompletedProcess([], 1, "", "guard_cache.py: OSError: disk full\n")):
+            def run(command, *more, answer=case, **options):
+                if not any(str(word).endswith("guard_cache.py") for word in command):
+                    return real(command, *more, **options)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            with self.subTest(case=str(case)[:30]), mock.patch.object(install.subprocess, "run", side_effect=run):
+                code, out = self.run_cli("--mode", "combine", "--profile", "minimal", scope="global")
+                self.assertEqual(code, 0)
+                self.assertIn("could not be stored", " ".join(out["notes"]))
+                self.assertTrue((self.home / ".claude" / "claude-crew" / "crew_guard.py").is_file())
+
+    def test_a_restore_drops_caches_only_where_the_restored_guard_uses_none(self):
+        self.started("global")
+        runtime = self.home / ".claude" / "claude-crew"
+        runtime.joinpath("guard_core.py").unlink(missing_ok=True)
+        cache, other = runtime / "guard-0011223344556677.cache", runtime / "mode.json"
+        cache.write_bytes(b"x")
+        other.write_text("{}")
+        record = {"base": str(self.home), "files": [{"path": ".claude/claude-crew/crew_guard.py"}, {"path": ".claude/CLAUDE.md"}]}
+        (runtime / "guard_core.py").write_text("")
+        install.drop_guard_caches(record)
+        self.assertTrue(cache.exists())
+        (runtime / "guard_core.py").unlink()
+        install.drop_guard_caches(record)
+        self.assertEqual((cache.exists(), other.exists()), (False, True))
 
 
 class AgentWatchHook(Base):

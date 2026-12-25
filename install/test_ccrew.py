@@ -79,6 +79,67 @@ class Base(unittest.TestCase):
         path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}))
 
 
+class StoredCode(Base):
+    """What doctor says about the guard's compiled code. guard_cache.py itself is tested in test_guard_cache.py."""
+
+    def doctor(self, answer="", where="global", has_core=True):
+        """(exit code, output, the guard_cache.py commands) of doctor for a hook in the user's or the project's settings."""
+        folder = (self.config if where == "global" else self.proj / ".claude") / "claude-crew"
+        self.register_guard(where, script=folder / "crew_guard.py")
+        mark = self.tmp / "ran"
+        for name in ("crew_guard.py", "guard_cache.py", *(["guard_core.py"] if has_core else [])):
+            (folder / name).write_text(f"open({str(mark)!r}, 'a').close()\n")
+        real, commands = subprocess.run, []
+
+        def run(command, *more, **options):
+            if not any(str(word).endswith("guard_cache.py") for word in command):
+                return real(command, *more, **options)
+            commands.append([str(word) for word in command])
+            if isinstance(answer, Exception):
+                raise answer
+            return subprocess.CompletedProcess(command, 0, answer, "guard_cache.py: FileNotFoundError: x\n")
+        with mock.patch.object(ccrew.subprocess, "run", side_effect=run):
+            code, out, _ = self.run_ccrew("doctor")
+        self.assertFalse(mark.exists())
+        return code, out, commands
+
+    def test_each_answer_has_its_own_line(self):
+        for state, shown in (("same", "ok   the guard's stored code matches its source"), ("missing", "warn no stored code for the guard"), ("damaged", "warn the guard's stored code is damaged"),
+                             ("open", "warn the guard's stored code is not used, because another user"), ("uncompared", "note the guard's stored code belongs to its source by its hash"),
+                             ("different", "FAIL the guard's stored code does not match its source")):
+            with self.subTest(state=state):
+                code, out, commands = self.doctor(f"{state} /x/guard-00.cache\n")
+                self.assertIn(shown, out)
+                self.assertIn("/x/guard-00.cache", out)
+                self.assertEqual(code, 1 if state == "different" else 0)
+        for answer in ("", "Traceback", OSError("none"), subprocess.TimeoutExpired("x", 60)):
+            with self.subTest(answer=str(answer)):
+                self.assertIn("warn the guard's stored code could not be checked", self.doctor(answer)[1])
+
+    def test_only_the_script_next_to_ccrew_runs_and_the_folder_is_an_argument(self):
+        folder = str((self.config / "claude-crew").resolve())
+        self.assertEqual(self.doctor("same x\n")[2], [[sys.executable, "-I", str(GUARD_DIR / "guard_cache.py"), "check", folder, folder]])
+
+    def test_a_projects_hook_is_not_checked_and_doctor_says_so(self):
+        code, out, commands = self.doctor(where="project")
+        self.assertEqual((code, commands), (0, []))
+        self.assertIn("note project hook: the stored code of a project's guard is not checked", out)
+
+    def test_an_older_guard_has_nothing_to_check(self):
+        code, out, commands = self.doctor(has_core=False)
+        self.assertEqual((commands, "stored code" in out), ([], False))
+
+    def test_ccrew_loads_the_guard_from_its_source(self):
+        self.assertNotIn("CREW_GUARD_SOURCE", os.environ)
+        code = "import os, sys\nassert os.environ['CREW_GUARD_SOURCE'] == '1'\nprint('seen')\nsys.exit(0)\n"
+        folder = self.tmp / "copy"
+        folder.mkdir()
+        shutil.copy(str(GUARD_DIR / "ccrew.py"), str(folder / "ccrew.py"))
+        (folder / "crew_guard.py").write_text(code)
+        done = subprocess.run([sys.executable, "-I", "-B", str(folder / "ccrew.py"), "mode"], capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.stdout.strip(), done.stderr), ("seen", ""))
+
+
 class Mode(Base):
     def test_default_is_strict_without_any_file(self):
         code, out, _ = self.run_ccrew("mode")

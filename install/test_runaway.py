@@ -403,14 +403,25 @@ class HelperTests(RunawayCase):
             with self.subTest(words=words):
                 self.assertEqual(guard.unwrap_command(words), (command, timed))
 
-    def test_shell_payload_table(self):
+    def test_shell_payloads_table(self):
         rows = [
-            (["-c", "echo hi"], "echo hi"), (["-lc", "echo hi"], "echo hi"), (["-c", "--", "echo hi"], "echo hi"),
-            (["-c"], ""), (["script.sh"], None), ([], None), (["--login", "x"], None),
+            (["-c", "echo hi"], ["echo hi"]), (["-lc", "echo hi"], ["echo hi"]), (["-c", "--", "echo hi"], ["echo hi"]),
+            (["-oc", "pipefail", "echo hi"], ["pipefail", "echo hi"]),  # zsh reads the first one, bash the second
+            (["-c"], []), (["script.sh"], None), ([], None), (["--login", "x"], None), (["-cono_rcs", "echo hi"], ["echo hi"]),
+            (["-$X", "echo hi"], []), (["--rcfile=$X", "x"], None), (["$X", "x"], None), (["script.sh", "-c"], None), (["script.sh", "-$X"], None),
         ]
         for args, expected in rows:
             with self.subTest(args=args):
-                self.assertEqual(guard.shell_payload(args), expected)
+                self.assertEqual(guard.shell_payloads(args), expected)
+
+    def test_unsure_option_table(self):
+        rows = [
+            ([], None), (["-c", "x"], None), (["-c", "x $Y"], None), (["x", "$Y"], None), (["-x", "x", "-c", "$Y"], None), (["-c", "x", "$Y"], None),
+            (["$X", "-c", "x"], 0), (["$X"], 0), (["-c$X", "x"], 0), (["-c", "$X", "x"], 1), (["-o", "$X", "-c", "x"], 1), (["-x", "--rcfile=$X", "x"], 1), (["-c", "-$X", "x"], 1),
+        ]
+        for args, expected in rows:
+            with self.subTest(args=args):
+                self.assertEqual(guard.unsure_option(args), expected)
 
 
 class ParseErrorAndInputTests(RunawayCase):

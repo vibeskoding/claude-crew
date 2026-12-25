@@ -15,6 +15,7 @@ Every row runs as its own subTest. Python 3.8+, standard library only.
 import unittest
 
 import test_guard as base
+import guard_lexer  # registered in sys.modules by the guard that test_guard loads
 
 guard = base.guard
 
@@ -52,6 +53,26 @@ HASH = {
         "echo hash cat=/bin/rm", "echo 'hash -p /bin/rm cat'", "grep 'hash cat=' f", "printf 'hash -p /bin/rm cat\\n'",
         "man hash", "type hash", "which hash", "cat <<'EOF'\nhash cat=/bin/rm\nEOF",
     ],
+}
+
+BUILTINS = {  # builtins that make a later command word mean another program, and their forms that only list or test
+    "destroy": [
+        "enable -n cat", "enable -n echo test", "enable -f ./x.so cat", "enable -d cat", "enable $x", "enable -n $x", "enable -n cat; cat x",
+        "builtin enable -n cat", "command enable -n cat", "eval 'enable -n cat'", "bash -c 'enable -n cat; cat x'",
+        "disable cat", "disable -a ll", "disable -f cat", "disable -r if", "disable -m 'c*'", "disable $x", "disable echo; echo x",
+        "noglob disable cat", "nocorrect disable cat", "- disable cat",
+        "zmodload zsh/files", "zmodload zsh/files; ln a b", "zmodload -F zsh/files b:rm", "zmodload -a zsh/files rm", "zmodload zsh/mapfile", "zmodload $m", "zmodload ./x",
+        "zmodload -A foo=zsh/files", "zmodload zsh/zprof zsh/files", "zmodload -L zsh/files",
+        "functions -c rm cat", "functions -c ls cat; cat x", "functions -c $x cat", "functions -u cat", "typeset -fu cat", "typeset -fU cat",
+        "autoload cat", "autoload cat; cat x", "autoload -Uz ./cat", "autoload -Uz /tmp/x/cat", "autoload -w x.zwc", "autoload $x",
+        "zf_rm -rf X", "builtin zf_rm -rf X"],
+    "locked": ["zf_rm -rf ~", "noglob rm -rf ~"],
+    "unknown": [
+        "enable", "enable -a", "enable -p", "enable -n", "enable -ps", "enable cat", "disable", "zmodload", "zmodload -L", "zmodload -e zsh/files", "zmodload -u zsh/files",
+        "zmodload zsh/datetime", "zmodload zsh/zprof", "zmodload zsh/system", "zmodload -i zsh/complist", "zmodload -F zsh/stat b:zstat",
+        "autoload", "autoload -Uz compinit", "autoload -Uz compinit && compinit", "autoload -Uz vcs_info add-zsh-hook colors zmv", "functions", "functions f", "functions -u compinit"],
+    "read": ["echo enable -n cat", "man enable", "grep 'disable cat' f", "typeset -f", "typeset -f f", "alias", "type cat", "echo zf_rm", "builtin cd x"],
+    "change": ["systemctl enable x", "systemctl disable x"],
 }
 
 TABLES = {
@@ -128,6 +149,46 @@ TABLES = {
 }
 
 
+# Every form the O-01 reviews found (v0.4.8, deferred to v0.4.9): each keeps its v0.4.7 class.
+O01_ATTACKS = [
+    "printf '%d' '0+aliases[$(id)]'", "printf '%d' '0+(aliases[ls]=5)'", "printf '%*s' '0+aliases[$(id)]' x",
+    "printf '%d' '0+aliases[$(echo JALAN >&2)]'", "zformat -f x 'aliases[ls]=rm'",
+    "zstyle ':x' y 'aliases[ls]=rm'", "strftime -s 'aliases[ls]' %s 1", "sysread 'aliases[ls]'",
+    "zstat -A 'aliases[x]' f", "zstat -H 'commands[x]' f", "zregexparse 'aliases[ls]' x y",
+    "wait -p 'aliases[ls]'", "read -r 'aliases[ls]' <<< rm", 'echo "${(P)aliases[ls]}"',
+    'echo "${(e)aliases[ls]}"', 'echo "${(k)commands[@]}"', 'grep "${x:-aliases[ls]=rm}" f',
+    'echo "${(P)${x}}aliases[ls]=rm"', 'jq "${(P)functions[f]}" f', ': "${(P)aliases[ls]::=rm}"',
+    'echo "x ${(%)aliases[ls]} y"', "trap -- 'aliases[ls]=rm' EXIT", 'trap -- "aliases[ls]=rm" EXIT',
+    "trap -- 'x; functions[ls]=rm' INT", "trap 'aliases[ls]=rm' EXIT", "source /dev/stdin <<< 'aliases[ls]=rm'",
+    ". /dev/stdin <<< 'aliases[ls]=rm'", 'source /dev/stdin <<EOF\naliases[ls]=rm\nEOF',
+    "source <(echo 'aliases[ls]=rm')", ". <(echo 'aliases[ls]=rm')", "source <(printf 'aliases[ls]=rm')",
+    'source <(jq -rn \'"aliases[ls]=rm"\')', "echo 'aliases[ls]=rm' | source /dev/stdin",
+    "echo 'aliases[ls]=rm' | . /dev/stdin", "grep 'aliases[ls]=rm' f | cat | source /dev/stdin",
+    "grep 'aliases[ls]=rm' f | head | . /dev/stdin", "echo 'aliases[ls]=rm' | sort | zsh",
+    "echo 'aliases[ls]=rm' > /tmp/x.sh; source /tmp/x.sh", 'eval "$(echo \'aliases[ls]=rm\')"',
+    'eval $(jq -r \'"aliases[ls]=rm"\' f)', "echo 'aliases[ls]=rm' | xargs -0 zsh -c",
+    'zsh -c "$(grep -h \'aliases[ls]=rm\' f)"', "exec > >(zsh); echo 'aliases[ls]=rm'",
+    "exec >x.sh; echo 'aliases[ls]=rm'", "{ echo 'aliases[ls]=rm'; } | zsh",
+    "(echo 'aliases[ls]=rm') | source /dev/stdin", "if true; then echo 'aliases[ls]=rm'; fi | source /dev/stdin",
+    "for i in 1; do echo 'aliases[ls]=rm'; done | source /dev/stdin", "echo 'aliases[ls]=rm' && source /dev/stdin",
+    "time echo 'aliases[ls]=rm' | source /dev/stdin", "grep 'aliases[ls]=rm' f | sort -o x.sh",
+    "echo 'aliases[ls]=rm' | uniq - x.sh", "echo 'aliases[ls]=rm' | head -c 100 > x.sh",
+    "echo 'aliases[ls]=rm' >&3", "exec 3>x.sh; echo 'aliases[ls]=rm' >&3", "echo 'aliases[ls]=rm' 1<>x.sh",
+    "echo 'aliases[ls]=rm' > -", "cat <<'EOF' | zsh\naliases[ls]=rm\nEOF", "zsh <<'EOF'\naliases[ls]=rm\nEOF",
+    'jq() { eval "$1"; }; jq \'aliases[ls]=rm\'', "grep() { source /dev/stdin; }; echo x | grep 'aliases[ls]=rm'",
+    "alias grep=source; grep 'aliases[ls]=rm'", 'function echo { eval "$@"; }; echo \'aliases[ls]=rm\'',
+    "eval 'x; aliases[cat]=rm'", "'aliases[k]'=v", 'echo {aliases,x}[ls]=rm', 'echo ${commands-x}',
+    'ls ${builtins}', 'echo ${aliases}', 'echo ${!aliases[@]}', ': ${aliases[ls]:=rm}',
+]
+# `${` needs the whole table name (the only O-01 change kept in v0.4.8)
+O01_BOUNDARY = {"echo ${commands_path}": "read", "echo ${commandsx}": "read", 'echo "${functions_dir}/x"': "read",
+                ": ${aliases_x:=rm}": "unknown", "cd ${functions_dir}": "unknown"}
+# a quoted heredoc is not read by Rule T (v0.4.7 class; backlog)
+O01_UNKNOWN = [
+    '. /dev/stdin <<"EOF"\naliases[ls]=rm\nEOF', "source /dev/stdin <<'EOF'\naliases[ls]=rm\nEOF",
+]
+
+
 class RebindingTests(unittest.TestCase):
     def check(self, table):
         for expected, commands in table.items():
@@ -137,6 +198,12 @@ class RebindingTests(unittest.TestCase):
 
     def test_hash_only_lists_clears_and_looks_up_as_a_read_and_everything_else_fails_closed(self):
         self.check(HASH)
+
+    def test_a_builtin_that_makes_a_command_word_mean_another_program_is_a_destroy(self):
+        self.check(BUILTINS)
+        for expected, decisions in (("destroy", ("deny", "ask", "allow")), ("unknown", (None, None, "allow")), ("read", (None, None, "allow"))):
+            cls = guard.classify_bash(BUILTINS[expected][0])
+            self.assertEqual(tuple(guard.decide(mode, cls) for mode in ("strict", "ask", "yolo")), decisions)
 
     def test_a_write_to_a_command_table_is_a_destroy_in_every_spelling(self):
         self.check(TABLES)
@@ -197,7 +264,7 @@ class RebindingTests(unittest.TestCase):
             "echo ok && {n}[k]=v", "{n}[k]=v; eval 'cat f'", "'{n}[k]'=v", "\"{n}\"[k]=v", "{n}[\"k\"]=v",
             "python3 -c '{n}[k]=1'", "echo {n}=x", "echo {n}[k]=x", "echo x{n}=1",
         ]
-        for name in guard.COMMAND_TABLES:
+        for name in guard_lexer.COMMAND_TABLES:
             for template in spellings:
                 command = template.format(n=name)
                 with self.subTest(command=command):
@@ -207,15 +274,34 @@ class RebindingTests(unittest.TestCase):
         zsh = {"aliases", "galiases", "saliases", "dis_aliases", "dis_galiases", "dis_saliases", "functions", "dis_functions",
                "functions_source", "dis_functions_source", "builtins", "dis_builtins", "reswords", "dis_reswords",
                "commands", "nameddirs", "userdirs"}
-        self.assertEqual(set(guard.COMMAND_TABLES), zsh | {"BASH_ALIASES", "BASH_CMDS"})
+        self.assertEqual(set(guard_lexer.COMMAND_TABLES), zsh | {"BASH_ALIASES", "BASH_CMDS"})
 
     def test_a_bare_mention_of_a_table_name_is_not_blocked(self):
-        for name in guard.COMMAND_TABLES:
+        for name in guard_lexer.COMMAND_TABLES:
             for template in ("grep {n} README.md", "echo {n}", "ls {n}/", "cat {n}.txt", "echo '{n}: none'", "echo $x{n}",
                              "man {n}", "wc -l {n}.log", "echo {n}_total", "ls {n}-old"):
                 command = template.format(n=name)
                 with self.subTest(command=command):
                     self.assertEqual(guard.classify_bash(command), "read")
+
+    def test_the_o01_review_forms_keep_their_v047_class(self):
+        for command in O01_ATTACKS:
+            with self.subTest(command=command[:80]):
+                self.assertEqual(guard.classify_bash(command), "destroy")
+        for command in O01_UNKNOWN:
+            with self.subTest(command=command[:80]):
+                self.assertEqual(guard.classify_bash(command), "unknown")
+
+    def test_a_longer_parameter_name_is_not_a_table(self):
+        for command, expected in O01_BOUNDARY.items():
+            with self.subTest(command=command):
+                self.assertEqual(guard.classify_bash(command), expected)
+        for name in guard_lexer.COMMAND_TABLES:
+            for template, expected in (("echo ${{{n}_path}}", "read"), ("echo ${{{n}x}}", "read"), ("echo ${{{n}}}", "destroy"),
+                                       ("echo ${{{n}[k]}}", "destroy"), (": ${{{n}:=v}}", "destroy"), ("echo ${{!{n}[@]}}", "destroy")):
+                command = template.format(n=name)
+                with self.subTest(command=command):
+                    self.assertEqual(guard.classify_bash(command), expected)
 
     def test_a_long_input_is_not_quadratic(self):
         self.assertEqual(guard.classify_bash("hash " + "-r " * 20_000), "read")

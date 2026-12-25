@@ -1,6 +1,16 @@
 {
  "version": 1,
  "about": "crew-guard catalog. Each rule is [class, verb phrase, optional conditions]. A phrase is space-separated words (globs allowed; empty = the program itself). Conditions are any-of: '-x' or '--long' flags (globs allowed), 'arg:<glob>' for a positional word after the phrase, 'opt:<flag>[,<flag>]=<glob>' for a flag value, 'nopos' when no positional word follows the phrase. A flag condition written '=-x' matches that exact token only (never a letter inside a word such as -KILL). 'unknown_verb' is the class when no rule matches. Classes: read, unknown, change, destroy, secret, sql.",
+ "variables": {
+  "about": "Environment and shell variables that change what later commands run, by kind (`*` matches any characters). command: the value runs as a command, so it is classified as one. code: names or finds code, a start-up file, or options (never below unknown). prompt: expanded by the shell, so only the substitutions in it count. options: options for one program; a pattern lists the values that only change the display.",
+  "command": ["*PAGER", "*EDITOR", "*ASKPASS", "VISUAL", "FCEDIT", "BROWSER", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_PROXY_COMMAND", "GIT_EXTERNAL_DIFF", "RSYNC_RSH", "CVS_RSH", "SVN_SSH", "LESSOPEN", "LESSCLOSE", "PROMPT_COMMAND", "NULLCMD", "READNULLCMD", "FZF_DEFAULT_COMMAND", "npm_config_script_shell", "NPM_CONFIG_SCRIPT_SHELL", "BASH_FUNC_*"],
+  "code": ["ENV", "BASH_ENV", "ZDOTDIR", "HOME", "SHELL", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "INPUTRC", "SHELLOPTS", "BASHOPTS", "BASH_LOADABLES_PATH", "IFS", "PATH", "path", "CDPATH", "cdpath", "FPATH", "fpath", "MODULE_PATH", "module_path", "LD_*", "DYLD_*", "GCONV_PATH", "OPENSSL_CONF", "GIT_*", "npm_config_*", "NPM_CONFIG_*", "NODE_OPTIONS", "NODE_PATH", "PYTHON*", "PERL5LIB", "PERL5OPT", "PERL5DB", "PERLLIB", "RUBYLIB", "RUBYOPT", "PHPRC", "PHP_INI_SCAN_DIR", "LUA_INIT*", "LUA_PATH*", "LUA_CPATH*", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "AWKPATH", "AWKLIBPATH", "RIPGREP_CONFIG_PATH", "FZF_DEFAULT_OPTS", "MAKEFILES", "MAKEFLAGS", "TAR_OPTIONS", "VIMINIT", "EXINIT"],
+  "prompt": ["PS0", "PS1", "PS2", "PS3", "PS4", "PROMPT", "PROMPT2", "PROMPT3", "PROMPT4", "RPROMPT", "RPROMPT2", "RPS1", "RPS2", "SPROMPT"],
+  "options": {
+   "MANOPT": null,
+   "LESS": "(?:(?:-?(?:[aAcCeEfFgGiIJKLmMnNqQrRsSuUwWX~]+(?:[bhjxyz][0-9.,-]+)?|[bhjxyz][0-9.,-]+)|--(?:raw-control-chars|RAW-CONTROL-CHARS|quit-if-one-screen|no-init|chop-long-lines|ignore-case|IGNORE-CASE|long-prompt|LONG-PROMPT|line-numbers|LINE-NUMBERS|mouse|use-color))(?: +|$))*"
+  }
+ },
  "clis": {
   "git": {
    "programs": [
@@ -4859,22 +4869,6 @@
     ]
    ]
   },
-  "sed": {
-   "programs": [
-    "sed"
-   ],
-   "unknown_verb": "read",
-   "rules": [
-    [
-     "change",
-     "",
-     [
-      "-i",
-      "--in-place*"
-     ]
-    ]
-   ]
-  },
   "chmod": {
    "programs": [
     "chmod",
@@ -4925,6 +4919,20 @@
    "unknown_verb": "change",
    "rules": []
   },
+  "read-by-options": {
+   "about": "programs that read unless an option, an operand, or their awk or sed text says otherwise: the \"options\" block below decides that, and no rule here",
+   "programs": [
+    "awk",
+    "gawk",
+    "man",
+    "sed",
+    "sort",
+    "tree",
+    "uniq"
+   ],
+   "unknown_verb": "read",
+   "rules": []
+  },
   "core-read": {
    "programs": [
     "ls",
@@ -4940,8 +4948,6 @@
     "fgrep",
     "ag",
     "jq",
-    "awk",
-    "gawk",
     "cut",
     "tr",
     "echo",
@@ -5024,7 +5030,6 @@
     "fg",
     "bg",
     "help",
-    "man",
     "info",
     "vmstat",
     "iostat",
@@ -5287,52 +5292,6 @@
     ]
    ],
    "verb_at_start": true
-  },
-  "sort": {
-   "programs": [
-    "sort"
-   ],
-   "unknown_verb": "read",
-   "rules": [
-    [
-     "unknown",
-     "",
-     [
-      "-o",
-      "--output*"
-     ]
-    ]
-   ]
-  },
-  "uniq": {
-   "programs": [
-    "uniq"
-   ],
-   "unknown_verb": "read",
-   "rules": [
-    [
-     "unknown",
-     "",
-     [
-      "pos2"
-     ]
-    ]
-   ]
-  },
-  "tree": {
-   "programs": [
-    "tree"
-   ],
-   "unknown_verb": "read",
-   "rules": [
-    [
-     "unknown",
-     "",
-     [
-      "-o"
-     ]
-    ]
-   ]
   },
   "yq": {
    "programs": [
@@ -5780,6 +5739,125 @@
     ["read", "delete"],
     ["change", "delete", ["arg:*"]]
    ]
+  }
+ },
+ "options": {
+  "sort": {
+   "programs": ["sort", "gsort"],
+   "short": "bcCdDfghiMmnRrsuVz0123456789.k:o:S:t:T:y?",
+   "long": "batch-size= buffer-size= check=? check-silent compress-program= debug dictionary-order field-separator= files0-from= general-numeric-sort heapsort help human-numeric-sort ignore-case ignore-leading-blanks ignore-nonprinting key= merge mergesort mmap month-sort numeric-sort output= parallel= qsort radixsort random-sort random-source= reverse sort= stable temporary-directory= unique version version-sort zero-terminated",
+   "effects": {"o,output": "write", "compress-program": "exec"}
+  },
+  "man": {
+   "programs": ["man"],
+   "short": "7DIKVWXZ::adcfhiklo?tuwB:C:E:H::L:M:P:R:S:T::X::e:m:p:r:s:",
+   "long": "all apropos ascii catman config-file= debug default ditroff encoding= extension= global-apropos gxditview=? help html=? ignore-case local-file locale= location location-cat manpath= match-case names-only nh nj no-hyphenation no-justification no-subpages pager= path preprocessor= prompt= recode= regex sections= systems= troff troff-device=? update usage version warnings=? whatis where where-cat wildcard",
+   "effects": {"P,pager,H,html,B": "exec", "C,config-file,r,prompt": "code"}
+  },
+  "awk": {
+   "programs": ["awk", "gawk", "mawk", "nawk"],
+   "short": "bcCgkMnNOPrsStVhIYF:f:v:e:E?i?l?d::D::L::o::p::Z:W;",
+   "long": "assign? bignum characters-as-bytes copyright csv debug=? dump dump-variables=? exec? field-separator? file? gen-pot help include? interactive lint=? lint-old load? locale=? no-optimize non-decimal-data nostalgia optimize persist=? posix pretty-print=? profile=? random=? re-interval sandbox source? sprintf=? trace traditional usage use-lc-numeric version",
+   "effects": {"f,file,E,exec,i,include,l,load,W,D,debug": "code", "o,pretty-print,p,profile,d,dump,dump-variables": "write", "e,source": "program"},
+   "operands": ["script", ""],
+   "script_by": "f",
+   "stop": true,
+   "first_only": true
+  },
+  "sed": {
+   "programs": ["sed", "gsed"],
+   "short": "aEHnrsuz0123456789e:f:I::i::l?",
+   "long": "binary debug expression= file= follow-symlinks help in-place=? line-length= null-data posix quiet regexp-extended sandbox separate silent unbuffered version zero-terminated",
+   "effects": {"e,expression": "program", "f,file": "code", "i,I,in-place": "change"},
+   "operands": ["script", ""],
+   "script_by": "e expression f file"
+  },
+  "less": {
+   "programs": ["less"],
+   "short": "##+:- ~0123456789aABcdeEfFgGiIJKLmMnNqQrRsSuUVwWX\":D:k:o:O:p:P:t:T:x#b#h#j#y#z#",
+   "long": "auto-buffers autosave= buffers# chop-long-lines clear-screen color= dumb emouse= exit-follow-on-close file-size follow-name force form-feed header# help hilite-search hilite-target= hilite-unread ignore-case incsearch intr= jump-target# lesskey-content= lesskey-context= lesskey-file= lesskey-src= line-num-width# line-numbers log-file= long-prompt match-shift# max-back-scroll# max-forw-scroll# modelines# mouse no-edit-warn no-histdups no-init no-keypad no-lessopen no-number-headers no-paste no-poll no-search-header-columns no-search-header-lines no-search-headers no-vbell old-bot pattern= proc-backspace proc-return proc-tab prompt= quiet quit-at-eof quit-if-one-screen quit-on-intr quotes= raw-control-chars redraw-on-quit rscroll= save-marks search-options= search-skip-screen shift# show-preproc-errors silent squeeze-blank-lines status-col-width# status-column status-line tabs# tag= tag-file= tilde underline-special use-backslash use-color version wheel-lines# window# wordwrap",
+   "effects": {"o,O,log-file": "write", "k,lesskey-file,lesskey-src,lesskey-content,lesskey-context": "code", "+": "keys"},
+   "safe": {"+": "[0-9]*[GgFp%]?|/[A-Za-z0-9_ .-]*"},
+   "end": "$\u0001"
+  },
+  "uniq": {
+   "programs": ["uniq"],
+   "short": "cdDhiuVz0123456789f:s:w:",
+   "long": "all-repeated=? check-chars= count group=? help ignore-case repeated skip-chars= skip-fields= unique version zero-terminated",
+   "operands": ["", "write"]
+  },
+  "tree": {
+   "programs": ["tree"],
+   "short": "aACcdDfFghiJlnNpqQrRsStuUvxXH#I#L#o#P#T#",
+   "long": "acl authority= charset= compress= condense device dirsfirst du fflinks filelimit= filesfirst fromfile fromtabfile gitfile= gitignore help hintro= houtro= hyperlink ignore-case info infofile= inodes matchdirs metafirst nolinks noreport opt-toggle prune scheme= selinux si sort= timefmt= version",
+   "effects": {"o,R": "write"}
+  },
+  "xxd": {
+   "programs": ["xxd"],
+   "short": "a::b::C::d::e::E::h::i::p::r::t::u::v::c:g:l:n:o:R:s:",
+   "operands": ["", "write"],
+   "stop": true
+  },
+  "date": {
+   "programs": ["date"],
+   "short": "hjnRuVI::d:f:r:s:t:v:z:",
+   "long": "date= debug file= help iso-8601=? reference= resolution rfc-2822 rfc-3339= rfc-822 rfc-email set= uct universal utc version",
+   "effects": {"s,set": "change"},
+   "operands": ["unknown"],
+   "safe": {"operand": "\\+[\\s\\S]*"}
+  },
+  "hostname": {
+   "programs": ["hostname"],
+   "short": "aAbdfhiInsvVyF:",
+   "long": "alias all-fqdns all-ip-addresses boot domain file= fqdn help ip-address long nis short verbose version yp",
+   "effects": {"b,boot,F,file": "change"},
+   "operands": ["change"]
+  },
+  "info": {
+   "programs": ["info"],
+   "short": "ahORwd:f:k:n:o:v:x:",
+   "long": "all apropos= debug= directory= dribble= file= help index-search= init-file= location no-raw-escapes node= output= raw-escapes restore= show-malformed-multibytes show-options speech-friendly strict-node-location subnodes usage variable= version vi-keys where",
+   "effects": {"o,output,dribble": "write", "init-file,restore": "code"}
+  },
+  "file": {
+   "programs": ["file"],
+   "short": "0bcCdDEhiIklLnNprsSvzZe:f:F:m:M:P:",
+   "long": "apple brief checking-printout compile debug dereference exclude= exclude-quiet= extension files-from= help keep-going list magic-file= mime mime-encoding mime-type no-buffer no-dereference no-pad no-sandbox parameter= preserve-date print0 raw separator= special-files uncompress uncompress-noreport version",
+   "effects": {"C,compile": "write"}
+  },
+  "mapfile": {
+   "programs": ["mapfile", "readarray"],
+   "short": "tC:c:d:n:O:s:u:",
+   "effects": {"C": "exec"}
+  },
+  "compgen": {
+   "programs": ["compgen"],
+   "short": "abcdefgjksuvA:C:F:G:o:P:S:V:W:X:",
+   "effects": {"C": "exec", "F": "code", "W": "words"}
+  },
+  "git commit": {
+   "programs": ["git commit"],
+   "short": "aehinopqsvzc:C:F:m:S::t:u::U:",
+   "long": "!ahead-behind !all !allow-empty !allow-empty-message !amend !author= !branch !cleanup= !date= !dry-run !edit !file= !fixup= !gpg-sign=? help !include !inter-hunk-context= !interactive !long !message= !null !only !patch !pathspec-file-nul !pathspec-from-file= !porcelain !post-rewrite !quiet !reedit-message= !reset-author !reuse-message= !short !signoff !squash= !status !template= !trailer= !unified= !untracked-files=? !verbose !verify",
+   "effects": {"m,message": "message"}
+  },
+  "git tag": {
+   "programs": ["git tag"],
+   "short": "adefhilsvF:m:n::u:",
+   "long": "!annotate !cleanup= !color=? !column=? contains= !create-reflog delete !edit !file= !force !format= help !ignore-case list !local-user= merged= !message= no-contains= no-merged= !omit-empty !points-at= !sign !sort= !trailer= verify",
+   "effects": {"m,message": "message"}
+  },
+  "git merge": {
+   "programs": ["git merge"],
+   "short": "ehnqvF:m:s:S::X:",
+   "long": "!abort !allow-unrelated-histories !autostash !cleanup= !commit !compact-summary !continue !edit !ff ff-only !file= !gpg-sign=? help !into-name= !log=? !message= !overwrite-ignore !progress !quiet !quit !rerere-autoupdate !signoff !squash !stat !strategy= !strategy-option= !summary !verbose !verify !verify-signatures",
+   "effects": {"m,message": "message"}
+  },
+  "git notes": {
+   "programs": ["git notes"],
+   "short": "efhnqvc:C:F:m:s:",
+   "long": "!abort !allow-empty !commit !dry-run !edit !file= !for-rewrite= !force help !ignore-missing !message= !quiet !ref= !reedit-message= !reuse-message= !separator=? !stdin !strategy= !stripspace !verbose",
+   "effects": {"m,message": "message"}
   }
  }
 }

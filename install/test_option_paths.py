@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s install -p 'test_option_paths.py'
 
 Every row runs as its own subTest. Python 3.8+, standard library only.
 """
+import time
 import unittest
 
 import test_guard as base
@@ -47,10 +48,9 @@ class OptionPathTests(unittest.TestCase):
                 self.assertEqual(guard.classify_bash(command), "locked")
 
     def test_a_long_hostile_word_stays_linear(self):
-        import time
-        started = time.monotonic()
+        started = time.process_time()  # CPU time: a busy machine does not fail the test
         guard.classify_bash("tool --o=" + "a," * 90_000 + ".claude/claude-crew/mode.json")
-        self.assertLess(time.monotonic() - started, 5.0)
+        self.assertLess(time.process_time() - started, 5.0)
 
     def test_ordinary_option_values_keep_their_class(self):
         for command in NOT_LOCKED:

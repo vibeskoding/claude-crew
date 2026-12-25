@@ -408,13 +408,14 @@ class FailOpenTests(Sandbox):
     EVENT = json.dumps({"tool_name": "Agent", "tool_input": {"subagent_type": "tech-lead", "prompt": "p"}})
 
     def test_the_hook_with_all_its_files_fills_the_input(self):
-        folder = self.copy_runtime("prefs.py", "decide.py", "crew_guard.py")
+        folder = self.copy_runtime("prefs.py", "decide.py", "crew_guard.py", "permissions.json", *(p.name for p in GUARD_DIR.glob("guard_*.py")))
         done = self.run_script(folder, "agent", stdin=self.EVENT)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertIn("updatedInput", done.stdout)
 
     def test_a_missing_sibling_module_exits_0_without_output(self):
-        for names in (("prefs.py",), ("prefs.py", "decide.py")):  # decide.py, then crew_guard.py missing
+        for names in (("prefs.py",), ("prefs.py", "decide.py"),  # decide.py, crew_guard.py, then the guard's own modules missing
+                      ("prefs.py", "decide.py", "crew_guard.py")):
             with self.subTest(names=names):
                 folder = self.copy_runtime(*names)
                 done = self.run_script(folder, "agent", stdin=self.EVENT)

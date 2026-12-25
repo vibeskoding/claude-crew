@@ -1021,7 +1021,37 @@ class BashStoreTests(Sandbox):
                "find . -name '*.py' -exec chmod 644 {} \\;", "python3 -c 'print(1)'", "awk '{print}' notes.txt", "sed -n 1,5p notes.txt",
                "node -e 'console.log(1)'", "python3 -c \"open('.claude/settings.json').read()\"", "bash -c 'echo hi > out.txt'",
                "grep python loop.md", "unlink out.tmp", "mkfifo /tmp/p", "shred -u /tmp/x", "env FOO=1 npm test", "sudo -n ls",
-               "echo {a,b}.md", "cp a.{md,bak} dir/", "ls .claude")
+               "echo {a,b}.md", "cp a.{md,bak} dir/", "ls .claude",
+               # a note whose text names a store: a quoted heredoc into another file written out, then plain readers
+               "cat > .cache/x/t8-inputs.md <<'EOF'\nThe gate denies loop.md; don't (yet).\nEOF", "cat <<\"E\" >> notes.md\nscheduled_tasks.json\nE",
+               "cat > .cache/x/n.md <<'EOF'\n- a loop.md or `scheduled_tasks.json`: $(x)\nEOF\ncat .cache/x/n.md | wc -l",
+               "cat > a.md <<'A' && cat > ~/b.md <<'B'\nloop.md\nA\nloop.md\nB\nhead -n 3 a.md", "ls x; cat > \"n.md\" <<'E'\nloop.md\nE\ngrep -c loop.md n.md 2>/dev/null",
+               # echo and printf into another file, and a commit message
+               "M=~/notes.md; echo loop.md > $M", "echo loop.md > ~/n.md",
+               "M=/x/memory/MEMORY.md; echo '- [claude-crew speed](speed.md): under 2x' >> \"$M\"; tail -2 \"$M\"", "M=/x/n.md; echo 'the gate denies loop.md' >> \"$M\"",
+               "printf '%s\\n' 'loop.md' >> notes.md", "git add a.py && git commit -m \"fix: a note may name loop.md\"", "git commit -F - <<'E'\nfix\n\nloop.md\nE",
+               "git commit -m \"$(cat <<'E'\nfix\n\nscheduled_tasks.json\nE\n)\"")
+    UNCLEAR = {  # (command: the word that its reason names)
+        "echo x > \"$M\"; ls ~/.claude": "$M", "M=$X; echo 'loop.md' >> \"$M\"": "$M", "cp a $f; ls claude-crew": "$f", "mv a $f && ls loop": "$f", "cd .claude && rm *.md": "*.md", "chdir .claude && rm *.md": "*.md",
+        "echo x > {loop,x}.md": "{loop,x}.md", "bash -c 'echo x > $f' # .claude": "$f"}
+    NAMED = ("echo x > loop.md", "cp a $f; echo x > loop.md", "rm \"$d/loop.md\"", "python3 -c \"open('loop.md','w')\"; echo x > $f")
+    NOT_A_NOTE = ("M=loop.md; echo x > \"$M\"", "M=loop; echo x > \"$M.md\"", "echo loop.md > \"$M\"; M=n.md", "echo loop.md | xargs touch", "git commit -m \"$(touch loop.md)\"",
+                  "x=/p/.claude/loop.md; echo hi > ~x", "x=/p/.claude/loop.md; cat > ~x <<'E'\nhi\nE", "x=/p/.claude/scheduled_tasks.json; printf '%s' '[]' > ~x",
+                  "echo loop.md > ~+/n.md", "echo loop.md > ~x/n.md",
+                  "echo 'touch loop.md' > .git/hooks/pre-commit; git commit -m x", "git commit -m x > loop.md",
+"cat > .claude/loop.md <<'E'\nx\nE", "cat > LOOP.md <<'E'\nx\nE", "cat > lo''op.md <<'E'\nx\nE", "cat > n.md <<E\nloop.md $(x)\nE", "cat > n.md <<E\nloop.md\nE",
+                  "cat > $f <<'E'\nloop.md\nE", "cat > l*.md <<'E'\nloop.md\nE", "cat > {loop,x}.md <<'E'\nloop.md\nE", "cat > $(echo loop).md <<'E'\nloop.md\nE",
+                  "cat > n.md <<'E'\nloop.md\nE\ncp n.md $(cat n.md)", "cat > n.md <<'E'\nloop.md\nE\ncp x `cat n.md`", "cat > n.md <<'E'\nloop.md\nE\nxargs touch < n.md",
+                  "cat > n.sh <<'E'\necho x > loop.md\nE\nsh n.sh", "cat > n.sh <<'E'\necho x > loop.md\nE\n. ./n.sh", "cat > n.sh <<'E'\necho x > loop.md\nE\nbash -c '. ./n.sh'",
+                  "cat > n.md <<'E'\nx\nE\nmv n.md loop.md", "cat > n.md <<'E' | sh\ntouch loop.md\nE", "cat <<'E' | tee loop.md\nx\nE", "cat <<'E' | sh\ntouch loop.md\nE", "sh > n.md <<'E'\ntouch loop.md\nE",
+                  "python3 - > n.md <<'E'\nopen('loop.md','w')\nE", "echo \"\ncat > n <<'E'\n\"; cp x loop.md; echo \"\nE\n\"", "bash -c \"\ncat > n <<'E'\nx\nE\ncp x loop.md\"",
+                  "cat > n.md > loop.md <<'E'\nx\nE", "cat > n.md 2> loop.md <<'E'\nx\nE", "cat x > n.md <<'E'\nloop.md\nE\ntouch loop.md", "cat() { sh; }; cat > n.md <<'E'\ntouch loop.md\nE",
+                  "alias cat=sh; cat > n.md <<'E'\ntouch loop.md\nE", "cat > n.md <<'E'\nx\nE\n> loop.md", "cat > n.md <<'E'\nloop.md\nE\nfor f in a; do cp n.md $f; done")
+
+    def test_a_note_is_no_cover_for_a_write_to_a_store(self):
+        for command in self.NOT_A_NOTE:
+            with self.subTest(command=command):
+                self.assertDenied(self.gate("Bash", {"command": command}))
 
     def setUp(self):
         super().setUp()
@@ -1033,6 +1063,14 @@ class BashStoreTests(Sandbox):
                 reason = self.assertDenied(self.gate("Bash", {"command": command}))
                 self.assertIn("a command that could write a loop.md or scheduled_tasks.json", reason)
                 self.assertIn('Ask the user to type "ccrew on"', reason)
+
+    def test_the_reason_names_the_word_that_is_unclear(self):
+        for command, word in self.UNCLEAR.items():
+            with self.subTest(command=command):
+                self.assertIn(f"not clear which file `{word}` is", self.assertDenied(self.gate("Bash", {"command": command})))
+        for command in self.NAMED:
+            with self.subTest(command=command):
+                self.assertNotIn("not clear", self.assertDenied(self.gate("Bash", {"command": command})))
 
     def test_reading_and_everything_unrelated_is_allowed(self):
         for command in self.ALLOWED:
