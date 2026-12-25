@@ -1662,7 +1662,9 @@ def apply(lay: Layout, actions, stamp: str, created_dirs=()):
         for a in changing:
             current = a
             apply_action(lay, a)
-        shutil.rmtree(lay.runtime / "secrets", ignore_errors=True)  # 0.5.1 tables held real values
+        tables = lay.runtime / "secrets"  # 0.5.1 tables held real values
+        if inside_without_links(tables, lay.base):
+            shutil.rmtree(tables, ignore_errors=True)
     except (OSError, KeyboardInterrupt) as exc:
         interrupted = isinstance(exc, KeyboardInterrupt)
         rolled_back, rollback_error = rollback(backup)

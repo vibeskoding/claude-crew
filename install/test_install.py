@@ -1469,6 +1469,14 @@ class AgentWatchHook(Base):
         self.assertEqual(json.loads(text)["env"].get("CLAUDE_CODE_SHELL_PREFIX"), None)
         self.assertEqual(json.loads(text)["env"]["KEEP"], "1")
 
+    @unittest.skipUnless(POSIX, "symlinks")
+    def test_table_removal_does_not_follow_a_linked_runtime_folder(self):
+        kept = self.write("elsewhere/secrets/keep.json", "{}", root=self.home)
+        (self.proj / ".claude").mkdir(exist_ok=True)
+        (self.proj / ".claude/claude-crew").symlink_to(self.home / "elsewhere")
+        self.run_cli("--profile", "minimal")
+        self.assertTrue(kept.is_file())
+
     def test_an_upgrade_deletes_the_0_5_1_value_tables(self):
         table = self.write(".claude/claude-crew/secrets/s1.json", '{"values": {}}', root=self.home)
         code, _ = self.run_cli("--profile", "minimal", scope="global")
