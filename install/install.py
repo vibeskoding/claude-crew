@@ -60,7 +60,7 @@ GUARD_DIR = "claude-crew"                   # runtime folder in the config dir: 
 # Written in this order: crew_guard.py, which every tool call runs, comes after all it loads.
 GUARD_FILES = ("guard_lazy.py", "guard_lexer.py", "guard_options.py", "guard_paths.py", "guard_vars.py", "guard_moves.py", "guard_repo.py",
                "guard_cache.py", "ccrew.py", "permissions.json", "update.py", "sessions.py", "agent_watch.py",
-               "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py", "prefs.py", "guard_core.py", "crew_guard.py")
+               "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py", "prefs.py", "redact.py", "guard_core.py", "crew_guard.py")
 GUARD_CORE = "guard_core.py"                # the guard itself; a runtime folder without it has no use for a cache
 GUARD_CACHES = "guard-*.cache"              # its compiled code, in the runtime folder of the user's config (guard_cache.py)
 GUARD_CACHE_TIMEOUT_S = 60
@@ -1662,6 +1662,7 @@ def apply(lay: Layout, actions, stamp: str, created_dirs=()):
         for a in changing:
             current = a
             apply_action(lay, a)
+        shutil.rmtree(lay.runtime / "secrets", ignore_errors=True)  # 0.5.1 tables held real values
     except (OSError, KeyboardInterrupt) as exc:
         interrupted = isinstance(exc, KeyboardInterrupt)
         rolled_back, rollback_error = rollback(backup)

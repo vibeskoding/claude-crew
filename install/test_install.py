@@ -1469,6 +1469,12 @@ class AgentWatchHook(Base):
         self.assertEqual(json.loads(text)["env"].get("CLAUDE_CODE_SHELL_PREFIX"), None)
         self.assertEqual(json.loads(text)["env"]["KEEP"], "1")
 
+    def test_an_upgrade_deletes_the_0_5_1_value_tables(self):
+        table = self.write(".claude/claude-crew/secrets/s1.json", '{"values": {}}', root=self.home)
+        code, _ = self.run_cli("--profile", "minimal", scope="global")
+        self.assertEqual(code, 0)
+        self.assertFalse(table.parent.exists())
+
     def test_registered_once_never_blocking_and_shipped(self):
         code, _ = self.run_cli("--profile", "minimal")
         self.assertEqual(code, 0)
