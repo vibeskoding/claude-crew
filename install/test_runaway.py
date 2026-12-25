@@ -568,7 +568,7 @@ class HookDecisionTests(base.ModeFixture):
         out = self.call("Bash", {"command": "pgrep -f 'unterminated"})
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertNotIn("never ends", out["permissionDecisionReason"])
-        self.assertIn("strict mode", out["permissionDecisionReason"])
+        self.assertIn("confirmation strict", out["permissionDecisionReason"])
 
 
 if __name__ == "__main__":

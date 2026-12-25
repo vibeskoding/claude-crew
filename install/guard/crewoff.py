@@ -167,7 +167,7 @@ HOW_ON = {"env": f"unset {ENV_VAR} and restart", "session": 'say "ccrew on"', "l
 OFF_CONTEXT = (
     "claude-crew is OFF ({where}). Do not use claude-crew's agents or skills: a hook denies Agent calls to its subagents and "
     "Skill calls to its skills. The crew routing in the claude-crew block of CLAUDE.md is inactive here: orchestration and "
-    "delegation to role agents, the agent_watch watchdog, decision mode and standing approvals, work-item delivery, and the "
+    "delegation to role agents, the agent_watch watchdog, agent-decision and standing approvals, work-item delivery, and the "
     "`orchestration` and role skills. Work directly, or with the built-in agents (general-purpose, Explore, Plan), and use the "
     "user's own skills and agents. The block's general working rules (communication, files, quality) and crew-guard's safety "
     "checks stay on. Only the user turns the crew on: their own words \"ccrew on\" as a prompt, or `! ccrew on "

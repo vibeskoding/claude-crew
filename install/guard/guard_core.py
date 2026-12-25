@@ -210,7 +210,7 @@ DRY_RUN_VALUES = {"", "client", "server", "true", "all"}
 RUNTIME_FILES = {"crew_guard.py", "ccrew.py", "permissions.json", "mode.json", "update.py", "sessions.py",
                  "agent_watch.py", "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "decide.json",
                  "update.json", "update.lock", "update.log", "crewoff.py", "crewoff.json", "prefs.py", "prefs.json",
-                 "prefs.log", "guard_cache.py"} | {f"{name}.py" for name in MODULES}
+                 "prefs.log", "guard_cache.py", "redact.py"} | {f"{name}.py" for name in MODULES}
 RUNTIME_TOOLS = {"ccrew", "ccrew.py", "update.py", "sessions.py", "agent_watch.py", "cleanup.py", "progress.py",
                  "decide.py", "gpu.py", "crewoff.py", "prefs.py"}
 RUNTIME_SCRIPTS = RUNTIME_TOOLS - {"ccrew"}
@@ -228,6 +228,10 @@ NAMES_DECIDE = re.compile(
     r"|(?<![A-Za-z0-9_])(?:import|from|use|require)\s+(?:decide|crewoff)(?![A-Za-z0-9_])"  # import decide, from crewoff import
     r"|[\"'](?:decide|agent-decision)[\"']"                                           # 'decide' inside code: import_module("decide")
     r"|(?<![A-Za-z0-9_])(?:decide|agent-decision)(?![A-Za-z0-9_])\W+approve(?![A-Za-z0-9_])")  # decide approve
+# `decide auto` in code, as in `os.system("ccrew decide auto")`: storing auto is the user's, like approve. Programs that
+# carry prose (a commit message, an echo) are left out: there the two words are ordinary text.
+NAMES_AUTO = re.compile(r"(?<![A-Za-z0-9_])(?:decide|agent-decision)(?![A-Za-z0-9_])\W+auto(?![A-Za-z0-9_-])")
+PROSE_PROGRAMS = frozenset({"git", "gh", "echo", "printf"})
 UNIQUE_GUARDED = frozenset({"crew_guard.py", "agent_watch.py", "decide.json", "claude-crew.local.json", "crewoff.py"})  # only claude-crew uses these
 GENERIC_GUARDED = frozenset(RUNTIME_FILES) - UNIQUE_GUARDED  # update.py, permissions.json, mode.json, ... also names in other projects
 GUARDED_NAMES = frozenset(RUNTIME_FILES | {"claude-crew.local.json"})
@@ -3085,7 +3089,10 @@ def names_decide(key: str, args, heredocs) -> bool:
     if any(w in ("-mdecide", "-Mdecide", "-mcrewoff", "-Mcrewoff") or (w in ("-m", "-M") and nxt in ("decide", "crewoff"))
            for w, nxt in zip(words, words[1:] + [""])):
         return True  # `python3 -m decide`, `perl -Mdecide`, `python3 -m crewoff prompt`; as whole words, so `git commit -m "decide the plan"` is not it
-    return NAMES_DECIDE.search(" ".join(words + list(heredocs))) is not None
+    text = " ".join(words + list(heredocs))
+    if NAMES_DECIDE.search(text):
+        return True
+    return key not in PROSE_PROGRAMS and NAMES_AUTO.search(text) is not None
 
 
 # Hard limits on deleting, in every mode and whatever `ccrew delete` says (Claude may switch that setting itself): a
@@ -3226,6 +3233,13 @@ def missing_part(word: str, target: str) -> bool:
     return not os.path.exists(posixpath.dirname(target) or "/")
 
 
+MAX_GLOB_MATCHES = 20_000
+# What Python's glob cannot match as the shell does. A bracket holding a POSIX class or collating symbol is widened to
+# `?`, which matches everything it could; an extglob group has no such stand-in.
+POSIX_BRACKET = re.compile(r"\[[!^]?(?:[^][]|\[[:.=][^]]*[:.=]\])*\[[:.=][^]]*[:.=]\](?:[^][]|\[[:.=][^]]*[:.=]\])*\]")
+EXTGLOB = re.compile(r"[@+?!*]\(")
+
+
 def hard_limited(word: str, target) -> bool:
     """A secret file, a .git folder (any case, any glob that matches it, or anything in it), a well-known variable or
     everything in it, or a target that is or reaches a protected folder."""
@@ -3236,7 +3250,29 @@ def hard_limited(word: str, target) -> bool:
     if target is None:
         return False
     extra = tilde_user_home(word)
+    if has_glob(word) and glob_holds_repository(word):
+        return True
     return glob_reaches_protected(target, extra) if has_glob(target) else protected_path(target, extra)
+
+
+def glob_holds_repository(word: str) -> bool:
+    """A delete glob that now matches a folder holding .git is locked like that folder's literal path. It counts as
+    holding one over MAX_GLOB_MATCHES matches, or for an extglob group. O(matches)."""
+    if EXTGLOB.search(word):
+        return True
+    pattern = home_dir() + word[1:] if word.startswith("~/") else word
+    pattern = POSIX_BRACKET.sub("?", pattern).replace("[^", "[!")  # `[^x]`: the shell's other spelling of `[!x]`
+    if not pattern.startswith("/"):
+        base = segment_folder()
+        if base is None:
+            return False  # an unknown folder: the operand is asked or denied elsewhere
+        import glob
+        pattern = posixpath.join(glob.escape(base), pattern)
+    import glob
+    for count, found in enumerate(glob.iglob(pattern)):
+        if count >= MAX_GLOB_MATCHES or os.path.lexists(os.path.join(found, ".git")):
+            return True
+    return False
 
 
 def delete_operands(args) -> list:
@@ -4807,9 +4843,11 @@ def classify(tool_name, tool_input) -> str:
         return classify_command(tool_input.get("command", ""))
     if tool_name in ("Read", "NotebookRead"):
         path = tool_input.get("file_path") or tool_input.get("notebook_path")
-        return "secret" if is_secret_path(path) else "unknown"
+        return "secret" if is_secret_path(path) else "read"
     if tool_name == "Grep":
-        return "secret" if is_secret_path(tool_input.get("path")) or is_secret_path(tool_input.get("glob")) else "unknown"
+        return "secret" if is_secret_path(tool_input.get("path")) or is_secret_path(tool_input.get("glob")) else "read"
+    if tool_name in ("Glob", "LS"):
+        return "read"
     if tool_name in EDIT_TOOLS:
         return edit_class(tool_input.get("file_path") or tool_input.get("notebook_path"))
     if isinstance(tool_name, str) and tool_name.startswith("mcp__"):
@@ -4958,29 +4996,29 @@ def reason_text(mode: str, source: str, cls: str, decision: str) -> str:
         return f"crew-guard: this call is blocked for {len(causes)} reasons: " + " ".join(f"({n}) {cause}" for n, cause in enumerate(causes, 1))
     if decision in ("deny", "ask") and UNREAD in _UNRESOLVED:
         verb = "blocks" if decision == "deny" else "asks before"
-        return (f"crew-guard: {mode} mode ({where}) {verb} this command because crew-guard could not read it, so what it does "
+        return (f"crew-guard: confirmation {mode} ({where}) {verb} this command because crew-guard could not read it, so what it does "
                 "cannot be known: a quote or a bracket that does not close, text the shells read differently, or more nesting, "
                 "variables, or text than crew-guard follows. Split it into shorter commands, or fix the quote; write a long "
                 "text to a file with the Write tool. Do not work around it.")
     if decision == "deny" and mode == "yolo" and _UNRESOLVED:
-        return (f"crew-guard: yolo mode ({where}) blocks a delete or write whose target it cannot know before the command "
+        return (f"crew-guard: confirmation yolo ({where}) blocks a delete or write whose target it cannot know before the command "
                 f"runs ({shown_names(_UNRESOLVED)}): a variable, a glob group, an unknown cd or launcher, xargs or find feeding rm, or a path "
                 "another part of the command may create or relink. Rewrite it with literal paths (absolute, or after a "
                 "literal cd), in a separate command; do not work around it.")
     if decision == "ask" and _UNRESOLVED and not _ASK_DELETE and not _DELETES_SEEN:
-        return (f"crew-guard: {mode} mode ({where}) asks before this command because crew-guard cannot know before it runs what it "
+        return (f"crew-guard: confirmation {mode} ({where}) asks before this command because crew-guard cannot know before it runs what it "
                 f"writes to, deletes, or runs ({shown_names(_UNRESOLVED)}). With the paths written out it is judged by what it does.")
     if decision == "ask" and (_ASK_DELETE or _UNRESOLVED):
-        return (f"crew-guard: {mode} mode ({where}) asks before deleting outside the project and its additional "
+        return (f"crew-guard: confirmation {mode} ({where}) asks before deleting outside the project and its additional "
                 f"directories, or a path it cannot resolve before the command runs "
                 f"({shown_names(_ASK_DELETE + _UNRESOLVED)}); yolo does not ask.")
     if decision == "deny":
-        return (f"crew-guard: {mode} mode ({where}) blocks this {cls} operation. Do not work around it; "
-                f"only the user can change the mode, with `ccrew mode <strict|ask|yolo> --local|--global`. "
+        return (f"crew-guard: confirmation {mode} ({where}) blocks this {cls} operation. Do not work around it; "
+                f"only the user can change the confirmation level, with `ccrew mode <strict|ask|yolo> --local|--global`. "
                 f"If a variable hides part of the command, write the value literally.")
     if decision == "ask":
-        return f"crew-guard: {mode} mode ({where}) asks before this {cls} operation."
-    return f"crew-guard: {mode} mode ({where}) allows this {cls} operation."
+        return f"crew-guard: confirmation {mode} ({where}) asks before this {cls} operation."
+    return f"crew-guard: confirmation {mode} ({where}) allows this {cls} operation."
 
 
 UNNAMED_LOCK = ("this call may change claude-crew's own files, its settings, or what the guard relies on, so it is blocked in every "

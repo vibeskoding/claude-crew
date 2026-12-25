@@ -138,7 +138,7 @@ def describe(project: Path) -> dict:
 
 def print_mode(info: dict) -> None:
     where = {"local": "this project", "global": "global", "default": "no mode file, so the default"}[info["source"]]
-    print(f"Mode: {info['mode']} ({where}{': ' + info['file'] if info['file'] else ''})")
+    print(f"Confirmation: {info['mode']} ({where}{': ' + info['file'] if info['file'] else ''})")
     for key in ("warning", "ignored"):
         if info.get(key):
             print(f"Warning: {info[key]}")
@@ -494,7 +494,7 @@ def cmd_crew_switch(args) -> int:
 
 
 def parse_args(argv):
-    p = argparse.ArgumentParser(prog="ccrew", description="claude-crew: permission mode, CLI detection, guard checks.")
+    p = argparse.ArgumentParser(prog="ccrew", description="claude-crew: confirmation, CLI detection, guard checks.")
     sub = p.add_subparsers(dest="command", required=True)
     m = sub.add_parser("confirmation", aliases=["mode"], help="show or set the confirmation level (strict, ask, yolo)")
     m.add_argument("mode", nargs="?", choices=guard.MODES)
@@ -520,7 +520,7 @@ def parse_args(argv):
     gp = sub.add_parser("gpu", help="GPU for browser end-to-end runs, decided by a probe (see `ccrew gpu --help`)",
                         add_help=False)
     gp.add_argument("rest", nargs=argparse.REMAINDER)
-    dc = sub.add_parser("decide", help="decision mode and standing approvals (see `ccrew decide --help`)", add_help=False)
+    dc = sub.add_parser("decide", help="agent-decision and standing approvals (see `ccrew decide --help`)", add_help=False)
     dc.add_argument("rest", nargs=argparse.REMAINDER)
     for key, text in (("agent-decision", "agent decision (manual or auto) and standing approvals"),
                       ("agent-profile", "agent profile: fast, balanced, deep"),

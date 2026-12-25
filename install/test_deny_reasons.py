@@ -69,8 +69,8 @@ class DenyReasonTests(unittest.TestCase):
         for command in ("cat install/guard/crew_guard.py", "grep -n x install/guard/crew_guard.py", "git add -u", "git add -u && git commit -m x"):
             with self.subTest(command=command):
                 self.assertIn(guard.classify_command(command), ("read", "unknown"))
-        for tool in ("Read", "Edit", "Write"):
-            self.assertEqual(guard.classify(tool, {"file_path": "/src/clone/install/guard/crew_guard.py"}), "unknown")
+        for tool, expected in (("Read", "read"), ("Edit", "unknown"), ("Write", "unknown")):
+            self.assertEqual(guard.classify(tool, {"file_path": "/src/clone/install/guard/crew_guard.py"}), expected)
 
     def test_an_ask_says_whether_it_is_about_a_delete_or_about_what_is_not_known(self):
         for command, names in UNKNOWN_TARGETS.items():

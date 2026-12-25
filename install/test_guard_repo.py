@@ -9,8 +9,11 @@ judges the command.
 import json
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -258,6 +261,86 @@ class RepoDelete(unittest.TestCase):
                         f"rm -rf {self.config}", "rm -rf /", f"rm -rf {self.repo} {self.home}"):
             with self.subTest(command=command):
                 self.locked(command)
+
+
+class Followups(RepoDelete):
+    """Security findings deferred from 0.5.0, each of which failed before its fix."""
+
+    def run_guard(self, tool, permission_mode=None, **tool_input):
+        payload = {"tool_name": tool, "tool_input": tool_input, "cwd": str(self.project), "session_id": "s1",
+                   "permission_mode": permission_mode}
+        env = {"HOME": str(self.home), "CLAUDE_CONFIG_DIR": str(self.config), "CLAUDE_PROJECT_DIR": str(self.project),
+               "PATH": os.environ.get("PATH", "")}
+        out, _ = guard.run(json.dumps(payload), env)
+        return json.loads(out)["hookSpecificOutput"].get("permissionDecision") if out else None
+
+    def test_auto_named_in_code_is_locked_and_prose_is_not(self):
+        # The command strings below are only classified by the guard; nothing here runs them.
+        for confirmation in ("yolo", "ask"):
+            self.configure(confirmation, "manual")
+            for command in ("python3 -c 'import os; os.system(\"ccrew decide auto --global\")'",
+                            "python3 -c 'import os; os.system(\"ccrew agent-decision auto\")'",
+                            "node -e 'require(\"child_process\").execSync(\"ccrew decide auto\")'"):
+                with self.subTest(command=command):
+                    self.assertEqual(self.run_guard("Bash", command=command), "deny")
+            for command in ('git commit -m "docs: ccrew decide auto is for the user"',
+                            "python3 -c 'print(\"we decide automatically\")'"):
+                with self.subTest(command=command):
+                    self.assertNotEqual(self.run_guard("Bash", command=command), "deny")
+
+    def test_a_tracking_ref_is_no_proof_when_the_remote_lost_the_branch(self):
+        self.git(self.remote, "update-ref", "-d", "refs/heads/repo")
+        self.locked()
+
+    def test_a_local_remote_that_is_no_repository(self):
+        (self.root / "empty").mkdir()
+        self.git(self.repo, "remote", "set-url", "origin", str(self.root / "empty"))
+        self.locked()
+
+    def test_a_network_remote_that_cannot_be_asked(self):
+        self.git(self.repo, "remote", "set-url", "origin", "git://127.0.0.1:1/remote.git")
+        self.locked()
+
+    def test_a_network_remote_is_asked(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        daemon = subprocess.Popen(["git", "daemon", "--export-all", "--reuseaddr", "--listen=127.0.0.1", f"--port={port}",
+                                   f"--base-path={self.root}", str(self.root)], env=self.git_env,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(daemon.wait, 10)
+        self.addCleanup(os.killpg, daemon.pid, signal.SIGTERM)
+        time.sleep(0.5)
+        self.git(self.repo, "remote", "set-url", "origin", f"git://127.0.0.1:{port}/remote.git")
+        self.assertEqual(self.decision(), "allow")
+        self.git(self.remote, "update-ref", "-d", "refs/heads/repo")
+        self.locked()
+
+    def test_a_glob_that_matches_a_repository_is_locked_like_its_path(self):
+        for decision in ("auto", "manual"):
+            self.configure("yolo", decision)
+            for command in (f"rm -rf {self.root}/rep*", f"rm -rf {self.root}/*", f"rm -rf {self.root}/r?po"):
+                with self.subTest(decision=decision, command=command):
+                    self.locked(command)
+
+    def test_a_glob_python_reads_differently_from_the_shell_is_locked(self):
+        for pattern in ("[^x]epo", "[[:alpha:]]epo", "[[.r.]]epo", "[[=r=]]epo", "@(repo)", "+(repo)", "?(r)epo",
+                        "!(x)", "*(r)epo"):
+            with self.subTest(pattern=pattern):
+                self.assertNotIn(self.decision(f"rm -rf {self.root}/{pattern}"), ("allow", None))
+
+    def test_reading_is_a_read_under_bypass_permissions(self):
+        self.configure("ask", "manual")
+        (self.project / "a.txt").write_text("a\n")
+        for tool, tool_input in (("Read", {"file_path": str(self.project / "a.txt")}), ("Grep", {"pattern": "a"}),
+                                 ("Glob", {"pattern": "*.txt"}), ("NotebookRead", {"notebook_path": "n.ipynb"})):
+            with self.subTest(tool=tool):
+                self.assertIsNone(self.run_guard(tool, "bypassPermissions", **tool_input))
+        self.assertEqual(self.run_guard("Read", "bypassPermissions", file_path=str(self.project / ".env")), "deny")  # a secret file stays refused
+
+
+for name in [n for n in vars(RepoDelete) if n.startswith("test_")]:
+    setattr(Followups, name, None)  # inherited for setUp and helpers only
 
 
 if __name__ == "__main__":

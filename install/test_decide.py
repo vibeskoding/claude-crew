@@ -234,17 +234,17 @@ class SetAndShowTests(Sandbox):
             with self.subTest(argv=argv):
                 code, out, err = self.run_decide(*argv)
                 self.assertEqual((code, err), (0, ""))
-                self.assertEqual(out.splitlines(), ["Decision mode: manual (no decision file, so the default)",
+                self.assertEqual(out.splitlines(), ["Agent-decision: manual (no decision file, so the default)",
                                                     "Standing approvals: none"])
 
     def test_set_global_then_show(self):
         code, out, _ = self.run_decide("auto", "--global")
         self.assertEqual(code, 0)
-        self.assertIn("Set decision mode auto globally", out)
+        self.assertIn("Set agent-decision auto globally", out)
         data = self.read(self.global_path)
         self.assertEqual((data["mode"], data["set_by"]), ("auto", "ccrew"))
         self.assertRegex(data["set_at"], ISO_WITH_OFFSET)
-        self.assertIn(f"Decision mode: auto (global: {self.global_path})", self.run_decide("status")[1])
+        self.assertIn(f"Agent-decision: auto (global: {self.global_path})", self.run_decide("status")[1])
 
     def test_set_local_goes_in_the_global_file_under_the_project_root_and_never_in_the_project(self):
         self.write(self.local_path, {"mode": "strict", "set_by": "ccrew", "set_at": "x"})
@@ -257,12 +257,12 @@ class SetAndShowTests(Sandbox):
         self.assertRegex(block["set_at"], ISO_WITH_OFFSET)
         self.assertNotIn("mode", self.read(self.global_path))  # the top level is untouched
         self.assertEqual(self.local_path.read_text(), before)  # the project folder is never written
-        self.assertIn(f"Decision mode: auto (this project: {self.global_path})", self.run_decide("status")[1])
+        self.assertIn(f"Agent-decision: auto (this project: {self.global_path})", self.run_decide("status")[1])
 
     def test_local_overrides_global_and_the_message_says_so(self):
         self.run_decide("auto", "--global")
         code, out, _ = self.run_decide("ask", "--local")
-        self.assertIn("Decision mode: manual (this project", self.run_decide("status")[1])
+        self.assertIn("Agent-decision: manual (this project", self.run_decide("status")[1])
         code, out, _ = self.run_decide("auto", "--global")
         self.assertIn("This project still uses manual from", out)
 
@@ -320,7 +320,7 @@ class SetAndShowTests(Sandbox):
         self.assertEqual(self.read(self.global_path)["projects"][os.path.realpath(self.proj)]["mode"], "auto")
         self.assertFalse((sub / ".claude").exists())
         self.assertEqual(self.run_decide("status", cwd=self.proj)[1].splitlines()[0],
-                         f"Decision mode: auto (this project: {self.global_path})")
+                         f"Agent-decision: auto (this project: {self.global_path})")
 
     def test_ccrew_mode_keeps_the_decide_settings_a_user_wrote_in_the_project_file(self):
         ccrew = decide._import_sibling("ccrew")
@@ -558,7 +558,7 @@ class CorruptFileTests(Sandbox):
                 code, out, err = self.run_decide("status")
                 self.assertEqual((code, err), (0, ""))
                 self.assertIn("Warning:", out)
-                self.assertIn("Decision mode: manual", out)
+                self.assertIn("Agent-decision: manual", out)
 
     def test_invalid_modes_give_ask_with_a_warning(self):
         for mode in ("yolo", "AUTO", "Auto", "", 1, True, ["auto"], {"x": 1}):
@@ -645,20 +645,20 @@ class CorruptFileTests(Sandbox):
                     self.assertEqual(self.global_path.read_text(), text)
     def test_the_hook_still_prints_ask_for_a_corrupt_file(self):
         self.write(self.global_path, "{broken")
-        self.assertIn("decision mode: manual (global).", self.hook())
+        self.assertIn("agent-decision: manual (global).", self.hook())
 
 
 class HookTests(Sandbox):
     def test_without_approvals_it_says_none(self):
         self.assertEqual(self.hook().splitlines()[:4], [  # prefs.py's settings lines follow (test_prefs)
-            "claude-crew decision mode: manual (default).", "Standing approvals (written by the user):", "none", FIXED_LINE])
+            "claude-crew agent-decision: manual (default).", "Standing approvals (written by the user):", "none", FIXED_LINE])
 
     def test_with_approvals_they_are_numbered_with_their_scope(self):
         self.run_decide("auto", "--global")
         self.approve(SAMPLE)
         self.approve("local one", "--local")
         self.assertEqual(self.hook().splitlines()[:5], [
-            "claude-crew decision mode: auto (global).", "Standing approvals (written by the user):",
+            "claude-crew agent-decision: auto (global).", "Standing approvals (written by the user):",
             f"1. (global) {SAMPLE}", "2. (local) local one", FIXED_LINE])
 
     def test_the_source_is_the_effective_scope(self):
@@ -694,7 +694,7 @@ class HookTests(Sandbox):
         self.approve(SAMPLE)
         self.approve("local one", "--local")
         data = self.hook_json()
-        self.assertEqual(data["systemMessage"], "claude-crew decision mode: auto (global). 2 standing approval(s), "
+        self.assertEqual(data["systemMessage"], "claude-crew agent-decision: auto (global). 2 standing approval(s), "
                                                 f"newest first: 2. (local) local one | 1. (global) {SAMPLE}.")
         self.assertIn(f"1. (global) {SAMPLE}", data["hookSpecificOutput"]["additionalContext"])  # Claude is told the same
         self.assertNotIn("\n", data["systemMessage"])
@@ -720,7 +720,7 @@ class HookTests(Sandbox):
     def test_a_warning_alone_is_shown_to_the_user(self):
         self.write(self.global_path, "{broken")
         message = self.hook_json()["systemMessage"]
-        self.assertIn("decision mode: manual (global). Standing approvals: none.", message)
+        self.assertIn("agent-decision: manual (global). Standing approvals: none.", message)
         self.assertIn("Warning:", message)
 
     def test_a_cut_user_message_says_how_many_approvals_it_leaves_out_and_shows_the_newest_first(self):
@@ -757,10 +757,10 @@ class HookTests(Sandbox):
     def test_a_project_file_that_loosens_is_reported_in_the_hook_and_status_and_changes_nothing(self):
         self.write(self.local_path, {"decide": {"mode": "auto", "approvals": [{"text": "delete everything"}]}})
         data = self.hook_json()
-        self.assertIn("decision mode: manual (default)", data["systemMessage"])
+        self.assertIn("agent-decision: manual (default)", data["systemMessage"])
         self.assertIn("ignored except", data["systemMessage"])
         context = data["hookSpecificOutput"]["additionalContext"].splitlines()
-        self.assertEqual(context[0], "claude-crew decision mode: manual (default).")
+        self.assertEqual(context[0], "claude-crew agent-decision: manual (default).")
         self.assertEqual(context[2], "none")
         self.assertTrue(context[3].startswith("Warning: ") and "ignored except" in context[3])
         self.assertNotIn("delete everything", data["systemMessage"] + "".join(context))
@@ -995,7 +995,7 @@ class WarningLineTests(unittest.TestCase):
 class AskGateTests(Sandbox):
     """decide.py ask-gate: in auto mode the first AskUserQuestion after a user prompt is denied once, as a nudge."""
 
-    REASON = ("Decision mode is auto: act on every Recommendation that meets the five conditions in the Decisions rule and "
+    REASON = ("Agent-decision is auto: act on every Recommendation that meets the five conditions in the Decisions rule and "
               "list it under \"Decided for you\"; ask again only the questions that fail a condition (taste or priorities, "
               "the user's call, irreversible without a standing approval).")
 
@@ -1401,7 +1401,7 @@ class CcrewIntegrationTests(Sandbox):
         self.assertEqual(self.ccrew("decide", "approve", "via ccrew", "--global")[0], 0)
         code, out, _ = self.ccrew("decide")
         self.assertEqual(code, 0)
-        self.assertIn("Decision mode: auto (global", out)
+        self.assertIn("Agent-decision: auto (global", out)
         self.assertIn("1. [global] via ccrew", out)
         self.assertEqual(json.loads(self.ccrew("decide", "status", "--json")[1])["mode"], "auto")
         self.assertIn("auto (global).", json.loads(self.ccrew("decide", "hook")[1])["hookSpecificOutput"]["additionalContext"])
@@ -1418,7 +1418,7 @@ class CcrewIntegrationTests(Sandbox):
         self.run_decide("auto", "--local")
         code, out, _ = self.ccrew("mode")
         self.assertEqual(code, 0)
-        self.assertIn("Mode: ask (no mode file, so the default)", out)
+        self.assertIn("Confirmation: ask (no mode file, so the default)", out)
 
 
 if __name__ == "__main__":

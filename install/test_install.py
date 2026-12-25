@@ -1225,10 +1225,10 @@ class Guard(Base):
         self.assertEqual(code, 0)
         hooks = self.settings()["hooks"]
         self.assertEqual(hooks["PreToolUse"][0], {"matcher": "Bash", "hooks": [mine]})
-        self.assertEqual(len(hooks["PreToolUse"]), 5)  # the empty Edit group is gone; the guard, ask gate, crew gate, and profile hook are added once
+        self.assertEqual(len(hooks["PreToolUse"]), 6)  # the empty Edit group is gone; guard, ask gate, crew gate, profile, redaction added once
         self.assertEqual(len(guard_entries(self.settings())), 1)
         self.assertEqual(hooks["PostToolUse"][0], {"matcher": "*", "hooks": [mine]})  # the user's hook first, then
-        self.assertEqual([e["matcher"] for e in hooks["PostToolUse"]], ["*", "Agent|Task"])  # the agent watchdog
+        self.assertEqual([e["matcher"] for e in hooks["PostToolUse"]], ["*", "Agent|Task", "*"])  # watchdog, redaction
 
     def set_config_mode(self, mode: str) -> None:
         """The mode your config (the global mode.json) sets for every project; a project file may only be stricter."""
@@ -1456,7 +1456,32 @@ class AgentWatchHook(Base):
 
     def posts(self, root=None) -> list:
         settings = json.loads(((root or self.proj) / ".claude/settings.json").read_text())
-        return settings.get("hooks", {}).get("PostToolUse", [])
+        return [e for e in settings.get("hooks", {}).get("PostToolUse", [])  # the redactor's entry has its own test
+                if not any("redact.py" in h["command"] for h in e["hooks"])]
+
+    def test_a_rollback_deletes_the_secret_tables(self):
+        self.write(".claude/settings.json", '{"model": "sonnet"}\n')
+        code, out = self.run_cli("--mode", "combine", "--profile", "minimal")
+        self.assertEqual(code, 0)
+        table = self.write(".claude/claude-crew/secrets/s1.json", '{"values": {}}')
+        leftover = self.write(".claude/claude-crew/secrets/s2.out", "raw output")
+        code, _ = self.restore_cli(out["backup"])
+        self.assertEqual(code, 0)
+        self.assertEqual((table.exists(), leftover.exists()), (False, False))
+
+    def test_secret_redaction_is_registered_once_with_the_shell_prefix(self):
+        self.run_cli("--profile", "minimal", scope="global")
+        self.run_cli("--profile", "minimal", scope="global")
+        settings = json.loads((self.home / ".claude/settings.json").read_text())
+        for event, verb in (("PreToolUse", "pre"), ("PostToolUse", "post"), ("UserPromptSubmit", "prompt"),
+                            ("SessionEnd", "end")):
+            [hook] = [h for e in settings["hooks"][event] for h in e["hooks"] if "redact.py" in h["command"]]
+            self.assertTrue(hook["command"].startswith("test ! -f "), hook)
+            self.assertTrue(hook["command"].endswith(f'redact.py" {verb}'), hook)
+            self.assertEqual(hook["onFailure"], "block")
+        prefix = settings["env"]["CLAUDE_CODE_SHELL_PREFIX"]
+        self.assertEqual(prefix.count(" -"), 1, prefix)  # Claude Code splits the prefix there
+        self.assertTrue((self.home / ".claude/claude-crew/redact.py").is_file())
 
     def test_registered_once_never_blocking_and_shipped(self):
         code, _ = self.run_cli("--profile", "minimal")
@@ -1518,7 +1543,7 @@ class AgentWatchStopHook(Base):
         self.run_cli("--mode", "replace")
         self.assertEqual(len(self.stops()), 1)  # a rerun does not add a second entry
         hooks = json.loads((self.proj / ".claude/settings.json").read_text())["hooks"]
-        self.assertEqual([e["matcher"] for e in hooks["PostToolUse"]], ["Agent|Task"])  # the reminder hook is separate
+        self.assertEqual([e["matcher"] for e in hooks["PostToolUse"]], ["Agent|Task", "*"])  # reminder, redaction
 
     def test_registered_once_in_a_global_install_with_an_absolute_interpreter(self):
         self.run_cli("--profile", "minimal", scope="global")
@@ -1937,7 +1962,7 @@ class DecideHook(Base):
         self.assertEqual(done.returncode, 0, done.stderr)
         context = json.loads(done.stdout)["hookSpecificOutput"]
         self.assertEqual(context["hookEventName"], "SessionStart")
-        self.assertIn("decision mode: manual (default).", context["additionalContext"])
+        self.assertIn("agent-decision: manual (default).", context["additionalContext"])
 
     def pre_tool_use(self, root=None) -> list:
         settings = json.loads(((root or self.proj) / ".claude/settings.json").read_text())
@@ -2021,7 +2046,7 @@ class DecideHook(Base):
         self.run_cli("--profile", "minimal", scope="project")
         printed = self.run_registered_hooks([self.home, self.proj])  # both registered: Claude Code runs both
         self.assertEqual(len(printed), 1)
-        self.assertIn("decision mode: manual (default).", json.loads(printed[0])["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("agent-decision: manual (default).", json.loads(printed[0])["hookSpecificOutput"]["additionalContext"])
         shutil.rmtree(self.home / ".claude")
         self.assertEqual(len(self.run_registered_hooks([self.proj])), 1)  # project only
 
@@ -2034,7 +2059,7 @@ class DecideHook(Base):
         [hook] = self.decide_hooks(self.home)
         done = subprocess.run(hook["command"], shell=True, capture_output=True, text=True, env=env, cwd=str(other), timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("decision mode", done.stdout)
+        self.assertIn("agent-decision", done.stdout)
 
     def test_with_a_config_dir_in_the_environment_nothing_reaches_it(self):
         """Run with CLAUDE_CONFIG_DIR set, as on a developer's machine: the sandbox must stay empty."""
@@ -2329,7 +2354,7 @@ class ProfileHook(Base):
         deep = json.loads(self.run_installed("prefs.py", "agent", stdin=self.spawn()).stdout)["hookSpecificOutput"]["updatedInput"]
         self.assertNotEqual((deep["model"], deep["effort"]), (balanced["model"], balanced["effort"]))
         context = json.loads(self.run_installed("decide.py", "hook", stdin="{}").stdout)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("claude-crew profile: deep (global)", context)
+        self.assertIn("claude-crew agent-profile: deep (global)", context)
         self.assertIn("claude-crew delegation threshold: 5 tool calls (default)", context)
 
     def run_registered(self, command: str, stdin: str = "") -> subprocess.CompletedProcess:

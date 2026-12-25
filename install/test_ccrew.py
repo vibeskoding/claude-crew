@@ -144,7 +144,7 @@ class Mode(Base):
     def test_default_is_strict_without_any_file(self):
         code, out, _ = self.run_ccrew("mode")
         self.assertEqual(code, 0)
-        self.assertIn("Mode: ask (no mode file, so the default)", out)
+        self.assertIn("Confirmation: ask (no mode file, so the default)", out)
 
     def test_set_local_writes_the_file_and_wins_over_global(self):
         code, out, _ = self.run_ccrew("mode", "yolo", "--global")
@@ -155,7 +155,7 @@ class Mode(Base):
         self.assertEqual((data["mode"], data["set_by"]), ("strict", "ccrew"))
         self.assertRegex(data["set_at"], r"[+-]\d{2}:\d{2}$")  # local time with its offset
         code, out, _ = self.run_ccrew("mode")
-        self.assertIn("Mode: strict (this project", out)
+        self.assertIn("Confirmation: strict (this project", out)
 
     def test_setting_global_under_a_local_mode_says_which_one_applies(self):
         self.run_ccrew("mode", "ask", "--local")
@@ -170,7 +170,7 @@ class Mode(Base):
                 self.run_ccrew("mode", global_, "--global")
                 self.run_ccrew("mode", local, "--local")
                 code, out, _ = self.run_ccrew("mode")
-                self.assertIn(f"Mode: {expected} (this project", out)
+                self.assertIn(f"Confirmation: {expected} (this project", out)
 
     def mode_json(self) -> dict:
         return json.loads((self.config / "claude-crew/mode.json").read_text())
@@ -187,14 +187,14 @@ class Mode(Base):
                 entry = self.mode_json()["projects"][os.path.realpath(self.proj)]
                 self.assertEqual((entry["mode"], entry["set_by"]), (mode, "ccrew"))
                 self.assertIn("in your config", out)
-                self.assertIn(f"Mode: {mode} (this project: {self.config / 'claude-crew/mode.json'})", self.run_ccrew("mode")[1])
+                self.assertIn(f"Confirmation: {mode} (this project: {self.config / 'claude-crew/mode.json'})", self.run_ccrew("mode")[1])
 
     def test_a_stricter_local_mode_still_goes_to_the_project_file(self):
         self.run_ccrew("mode", "yolo", "--global")
         for mode in ("ask", "strict"):
             code, out, _ = self.run_ccrew("mode", mode, "--local")
             self.assertEqual(json.loads((self.proj / ".claude/claude-crew.local.json").read_text())["mode"], mode)
-            self.assertIn(f"Mode: {mode} (this project: {self.proj / '.claude/claude-crew.local.json'})", self.run_ccrew("mode")[1])
+            self.assertIn(f"Confirmation: {mode} (this project: {self.proj / '.claude/claude-crew.local.json'})", self.run_ccrew("mode")[1])
         self.assertNotIn("projects", self.mode_json())
 
     def test_global_and_project_settings_keep_each_other(self):
@@ -212,7 +212,7 @@ class Mode(Base):
         other.mkdir()
         subprocess.run([GIT, "init", "-q", str(other)], check=True)
         os.chdir(other)
-        self.assertIn("Mode: ask (no mode file, so the default)", self.run_ccrew("mode")[1])
+        self.assertIn("Confirmation: ask (no mode file, so the default)", self.run_ccrew("mode")[1])
 
     def test_a_looser_project_file_is_ignored_and_the_status_says_so(self):
         path = self.proj / ".claude/claude-crew.local.json"
@@ -221,11 +221,11 @@ class Mode(Base):
         for argv in (("mode",), ("status",)):
             with self.subTest(argv=argv):
                 code, out, _ = self.run_ccrew(*argv)
-                self.assertIn("Mode: ask (no mode file, so the default)", out)
+                self.assertIn("Confirmation: ask (no mode file, so the default)", out)
                 self.assertIn("says yolo, which is looser than the ask your config sets here, so it is ignored", out)
                 self.assertIn("ccrew mode yolo --local", out)
         self.run_ccrew("mode", "yolo", "--local")  # the user's own decision, kept in the config
-        self.assertIn("Mode: yolo (this project", self.run_ccrew("mode")[1])
+        self.assertIn("Confirmation: yolo (this project", self.run_ccrew("mode")[1])
 
     def test_doctor_shows_an_ignored_project_file(self):
         self.register_guard()
@@ -289,7 +289,7 @@ class Mode(Base):
         path.write_text("{not json")
         self.run_ccrew("mode", "yolo", "--global")
         code, out, _ = self.run_ccrew("mode")
-        self.assertIn("Mode: strict (this project", out)
+        self.assertIn("Confirmation: strict (this project", out)
         self.assertIn("Warning:", out)
 
 
@@ -427,7 +427,7 @@ class Prefs(Base):
         self.assertIn("not valid JSON", err)
         self.assertFalse(self.prefs_file.exists())
         self.assertFalse((self.config / "claude-crew" / "prefs.log").exists())
-        self.assertIn("Agent profile: fast (default)", self.run_ccrew("profile")[1])
+        self.assertIn("Agent-profile: fast (default)", self.run_ccrew("profile")[1])
 
     def test_profile_refuses_a_linked_settings_file_and_says_so(self):
         target = self.tmp / "target.json"
@@ -449,7 +449,7 @@ class Prefs(Base):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "0"}):
             self.assertNotIn("shadowed", self.run_ccrew("status")[1])
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"}):
-            self.assertIn("profile shadowed by CLAUDE_CODE_SUBAGENT_MODEL_FORCE", self.run_ccrew("status")[1])
+            self.assertIn("agent-profile shadowed by CLAUDE_CODE_SUBAGENT_MODEL_FORCE", self.run_ccrew("status")[1])
 
 
 class Shim(Base):

@@ -130,7 +130,7 @@ class Setting:
 
 
 SETTINGS = {s.key: s for s in (
-    Setting("profile", "fast", PROFILES, "Agent profile"),
+    Setting("profile", "fast", PROFILES, "Agent-profile"),
     Setting("delegate", 5, (), "Delegation threshold"),
     Setting("delete", "trash", DELETE_MODES, "Delete mode"),
 )}
@@ -376,20 +376,20 @@ def shadows(env: dict, settings: Sequence[Path], profile: str) -> List[str]:
     """What overrides the profile: an environment variable (the process's, or an `env` block of a settings file) or a
     model list or effort cap in a settings file that excludes a value the profile uses. Key names only, never values
     of an env block. O(F) for F settings files."""
-    found = [f"profile shadowed by {name} (environment)" for name in SHADOW_ENV if is_set(env.get(name))]
+    found = [f"agent-profile shadowed by {name} (environment)" for name in SHADOW_ENV if is_set(env.get(name))]
     used = [values[profile] for _, values in PROFILE_TABLE.values()]
     models = {m for m, _ in used if m}
     top = max(EFFORT_RANK[e] for _, e in used)
     for path in settings:
         data = read_json(path)
         block = data.get("env") if isinstance(data.get("env"), dict) else {}
-        found += [f"profile shadowed by {name} (env block of {path})" for name in SHADOW_ENV if is_set(block.get(name))]
+        found += [f"agent-profile shadowed by {name} (env block of {path})" for name in SHADOW_ENV if is_set(block.get(name))]
         allowed = data.get("availableModels")
         if isinstance(allowed, list) and any(not any(m in str(a) for a in allowed) for m in models):
-            found.append(f"profile shadowed by availableModels in {path} (it lacks a model of the {profile} profile)")
+            found.append(f"agent-profile shadowed by availableModels in {path} (it lacks a model of the {profile} profile)")
         cap = data.get("maxEffortLevel")
         if cap in EFFORT_RANK and EFFORT_RANK[cap] < top:
-            found.append(f"profile shadowed by maxEffortLevel {cap} in {path} (the {profile} profile uses more)")
+            found.append(f"agent-profile shadowed by maxEffortLevel {cap} in {path} (the {profile} profile uses more)")
     return found
 
 
@@ -448,7 +448,7 @@ def hook_lines(res: Resolved) -> List[str]:
     """The SessionStart context lines (decide.py's hook adds them)."""
     profile, delegate, delete = res["profile"], res["delegate"], res["delete"]
     change = change_text(res.last_delete_change)
-    return ([f"claude-crew profile: {profile} ({res.values['profile'].source}); a claude-crew subagent spawned without "
+    return ([f"claude-crew agent-profile: {profile} ({res.values['profile'].source}); a claude-crew subagent spawned without "
              "model or effort gets the profile's values.",
              f"claude-crew delegation threshold: {delegate} tool calls ({res.values['delegate'].source}).",
              f"claude-crew delete mode: {delete} ({res.values['delete'].source}): {DELETE_RULES[str(delete)]}"]

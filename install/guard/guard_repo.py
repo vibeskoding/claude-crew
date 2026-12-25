@@ -2,15 +2,18 @@
 confirmation yolo and agent decision auto, `rm` may delete a repository whose work is all on a remote. Everything here
 answers "no" on any error, timeout, or doubt, and then the hard limit stands.
 
+Whether work is pushed is asked of the remotes themselves (`git ls-remote`); when one cannot be asked, the answer is no.
+
 A repository's own config can run code (core.fsmonitor, filters, hooks, includes), so it is read here first, as text,
 and a config with any key outside SAFE_KEYS is refused before git runs. git then runs with no system or user config, an
-empty environment, hooks and fsmonitor off, no network, and no optional writes.
+empty environment, hooks and fsmonitor off, no optional writes, and no network except that one question.
 
-Complexity: O(E) stat calls for E entries under the targets (at most MAX_ENTRIES) and five git calls per repository (at
-most MAX_REPOS). Standard library only; Python 3.8+.
+Complexity: O(E) stat calls for E entries under the targets (at most MAX_ENTRIES) and six git calls plus one per remote
+for each repository (at most MAX_REPOS), all within TOTAL_TIMEOUT_S. Standard library only; Python 3.8+.
 """
 import json
 import os
+import signal
 import stat
 import time
 
@@ -43,7 +46,7 @@ MAX_CONFIG_BYTES = 64 * 1024
 MAX_ENTRIES = 50_000
 MAX_REPOS = 20
 GIT_TIMEOUT_S = 3
-TOTAL_TIMEOUT_S = 4  # well inside the hook's own timeout
+TOTAL_TIMEOUT_S = 6  # well inside the hook's own timeout (10 s), asking the remotes included
 OFF_VALUES = ("", "0")
 
 
@@ -165,27 +168,75 @@ def is_remote(url: str, repo: str, targets: list) -> bool:
     return os.path.isdir(real) and not any(inside(real, target) for target in targets)
 
 
-def safe_config(repo: str, targets: list) -> bool:
-    """Read without git: nothing in the config can run code, it names a remote, and .git holds nothing uncovered."""
+def safe_config(repo: str, targets: list) -> list:
+    """The remote URLs, read without git, when nothing in the config can run code, it names a remote, and .git holds
+    nothing uncovered; else []."""
     git_dir = os.path.join(repo, ".git")
     if os.lstat(git_dir).st_uid != os.geteuid() or any(os.path.lexists(os.path.join(git_dir, n)) for n in UNCOVERED):
-        return False
+        return []
     path = os.path.join(git_dir, "config")
     state = os.lstat(path)
     if not stat.S_ISREG(state.st_mode) or state.st_size > MAX_CONFIG_BYTES:  # a FIFO there would hang the read
-        return False
+        return []
     with open(path, "rb") as file:
         urls = config_remotes(file.read().decode("utf-8"))
-    return bool(urls) and all(is_remote(url, repo, targets) for url in urls)
+    return urls if urls and all(is_remote(url, repo, targets) for url in urls) else []
 
 
-def all_pushed(repo: str, program: str, deadline: float) -> bool:
-    """Nothing uncommitted, hidden from status, or stashed, and every ref and HEAD reachable from a remote-tracking ref."""
-    def git(*args):
+def local_store(path: str, targets: list) -> bool:
+    """A repository on this machine whose objects survive the delete: not inside a target, and borrowing none."""
+    git_dir = os.path.join(path, ".git") if os.path.isdir(os.path.join(path, ".git")) else path
+    objects = os.path.realpath(os.path.join(git_dir, "objects"))
+    return (os.path.isfile(os.path.join(git_dir, "HEAD")) and os.path.isdir(objects)
+            and not any(inside(objects, target) for target in targets)
+            and not os.path.lexists(os.path.join(objects, "info", "alternates")))
+
+
+def bounded(argv: list, env: dict, timeout: float):
+    """The output of a command that ends well in time, else None; its whole process group (ssh too) is killed."""
+    process = subprocess.Popen(argv, cwd="/", env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        out = process.communicate(timeout=timeout)[0]
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        return None
+    return out if process.returncode == 0 else None
+
+
+def remote_tips(urls: list, repo: str, targets: list, program: str, deadline: float):
+    """Every object name the remotes hold a ref to, asked now with `git ls-remote`; None when one cannot be asked."""
+    options = [part for option in GIT_OPTIONS for part in ("-c", option)]
+    tips = set()
+    for url in urls:
+        left = min(GIT_TIMEOUT_S, deadline - time.monotonic())
+        if left <= 0 or url.startswith("-"):
+            return None
+        env = dict(GIT_ENV, GIT_SSH_COMMAND="ssh -oBatchMode=yes -oConnectTimeout=3", GIT_ALLOW_PROTOCOL="https:ssh:git")
+        if os.environ.get("SSH_AUTH_SOCK"):
+            env["SSH_AUTH_SOCK"] = os.environ["SSH_AUTH_SOCK"]
+        if not NETWORK_URL.fullmatch(url):
+            url = os.path.realpath(os.path.join(repo, url[len("file://"):] if url.startswith("file://") else url))
+            if not local_store(url, targets):
+                return None
+            env["GIT_ALLOW_PROTOCOL"] = "file"
+        out = bounded([program, *options, "ls-remote", "--", url], env, left)
+        if out is None:
+            return None
+        tips.update(line.split(b"\t")[0] for line in out.splitlines())
+    return tips
+
+
+def all_pushed(repo: str, program: str, deadline: float, urls: list, targets: list) -> bool:
+    """Nothing uncommitted, hidden from status, or stashed; every local branch, HEAD, and tag is held by a remote as the
+    remote itself answers now (a remote-tracking ref only says what was true at the last fetch)."""
+    def git(*args, data=None):
         options = [part for option in GIT_OPTIONS for part in ("-c", option)]
         left = min(GIT_TIMEOUT_S, max(0.1, deadline - time.monotonic()))
         return subprocess.run([program, f"--git-dir={repo}/.git", f"--work-tree={repo}", *options, *args], cwd=repo,
-                              env=GIT_ENV, capture_output=True, timeout=left, check=False, stdin=subprocess.DEVNULL)
+                              env=GIT_ENV, capture_output=True, timeout=left, check=False,
+                              **({"stdin": subprocess.DEVNULL} if data is None else {"input": data}))
 
     status = git("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty")
     if status.returncode != 0 or status.stdout.strip():
@@ -195,7 +246,15 @@ def all_pushed(repo: str, program: str, deadline: float) -> bool:
         return False
     if git("rev-parse", "-q", "--verify", "refs/stash").returncode != 1:
         return False
-    ahead = git("rev-list", "-n", "1", "--all", "HEAD", "--not", "--remotes")
+    tips = remote_tips(urls, repo, targets, program, deadline)
+    if not tips:
+        return False
+    tags = git("for-each-ref", "--format=%(objectname)", "refs/tags")
+    if tags.returncode != 0 or not set(tags.stdout.split()) <= tips:
+        return False
+    held = b"".join(b"^" + tip + b"\n" for tip in sorted(tips))  # tips this clone lacks are ignored
+    ahead = git("rev-list", "-n", "1", "--ignore-missing", "--exclude=refs/remotes/*", "--all", "HEAD", "--stdin",
+                data=held)
     return ahead.returncode == 0 and not ahead.stdout.strip() and time.monotonic() <= deadline
 
 
@@ -216,5 +275,7 @@ def safe_to_delete(targets: list, folders, secrets, is_secret) -> bool:
         if not repos:
             return False
         found += repos
-    return (len(found) <= MAX_REPOS and all(safe_config(repo, paths) for repo in found)
-            and all(all_pushed(repo, program, deadline) for repo in found))
+    if len(found) > MAX_REPOS:
+        return False
+    remotes = [safe_config(repo, paths) for repo in found]
+    return all(remotes) and all(all_pushed(repo, program, deadline, urls, paths) for repo, urls in zip(found, remotes))

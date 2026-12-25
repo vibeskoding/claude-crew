@@ -82,7 +82,7 @@ MAX_APPROVALS = 50                    # per scope: the hook puts every approval 
 FILE_MODE = 0o600
 SESSION_START = "SessionStart"
 ASK_TOOL = "AskUserQuestion"
-ASK_GATE_REASON = ("Decision mode is auto: act on every Recommendation that meets the five conditions in the Decisions rule "
+ASK_GATE_REASON = ("Agent-decision is auto: act on every Recommendation that meets the five conditions in the Decisions rule "
                    "and list it under \"Decided for you\"; ask again only the questions that fail a condition (taste or "
                    "priorities, the user's call, irreversible without a standing approval).")
 NEVER_ASK_REASON = ("confirmation is yolo and agent-decision is auto: never ask the user. Take your own Recommendation, treat "
@@ -206,7 +206,7 @@ def block_scope(name: str, block, path: Path) -> Scope:
     mode = OLD_MODES.get(mode, mode) if isinstance(mode, str) else mode
     if mode is not None and mode not in MODES:
         mode = DEFAULT_MODE
-        scope.warnings.append(f"{where}: the decision mode is not manual or auto; using manual.")
+        scope.warnings.append(f"{where}: agent-decision is not manual or auto; using manual.")
     scope.mode = mode
     entries = block.get("approvals", [])
     if not isinstance(entries, list):
@@ -359,7 +359,7 @@ def status_dict(res: Resolved, env: dict) -> dict:
 
 
 def print_status(res: Resolved) -> None:
-    print(f"Decision mode: {res.mode} ({describe_source(res)}{': ' + str(res.file) if res.file else ''})")
+    print(f"Agent-decision: {res.mode} ({describe_source(res)}{': ' + str(res.file) if res.file else ''})")
     for warning in res.warnings:
         print(f"Warning: {warning}")
     if not res.approvals:
@@ -372,7 +372,7 @@ def print_status(res: Resolved) -> None:
 
 def hook_text(res: Resolved) -> str:
     """The SessionStart context: the mode, the numbered approvals (or none), and the fixed warning line."""
-    lines = [f"claude-crew decision mode: {res.mode} ({res.source}).", "Standing approvals (written by the user):"]
+    lines = [f"claude-crew agent-decision: {res.mode} ({res.source}).", "Standing approvals (written by the user):"]
     lines += [f"{a['number']}. ({a['scope']}) {a['text']}" for a in res.approvals] or ["none"]
     lines += [warning_line(w) for w in res.warnings]
     lines.append(FIXED_LINE)
@@ -407,7 +407,7 @@ def user_message(res: Resolved) -> Optional[str]:
     many Claude sees. None when there is nothing to show (ask mode, no approvals, no warning)."""
     if res.mode == DEFAULT_MODE and not res.approvals and not res.warnings:
         return None
-    head = f"claude-crew decision mode: {res.mode} ({res.source}). "
+    head = f"claude-crew agent-decision: {res.mode} ({res.source}). "
     warnings = "".join(f" {warning_line(w)}" for w in res.warnings)
     count = f"{len(res.approvals)} standing approval(s), newest first: " if res.approvals else "Standing approvals: none."
     budget = USER_MESSAGE_MAX - len(head) - len(warnings) - len(count) - 60
@@ -657,7 +657,7 @@ def cmd_set_mode(args, env: dict, cwd: str) -> int:
     def change(block: dict) -> None:
         block.update(mode=args.command, set_by="ccrew", set_at=local_now())
     update_scope(scope, path, key, change)
-    print(f"Set decision mode {args.command} {f'for this project ({key})' if scope == 'local' else 'globally'}: {path}")
+    print(f"Set agent-decision {args.command} {f'for this project ({key})' if scope == 'local' else 'globally'}: {path}")
     res = resolve(env, cwd)
     if res.mode != args.command:
         print(f"This project still uses {res.mode} from {res.file}, which wins here. "
@@ -741,11 +741,11 @@ def scope_flags(p: argparse.ArgumentParser, file: str = "decide.json") -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = Parser(prog="decide", description="decision mode and standing approvals", allow_abbrev=False)
+    parser = Parser(prog="decide", description="agent-decision and standing approvals", allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True, parser_class=lambda **kw: Parser(allow_abbrev=False, **kw))
     sub.add_parser("status", help="mode, source, approvals").add_argument("--json", action="store_true")
     for mode in MODES:
-        scope_flags(sub.add_parser(mode, help=f"set the decision mode to {mode}"))
+        scope_flags(sub.add_parser(mode, help=f"set agent-decision to {mode}"))
     approve = sub.add_parser("approve", help="add a standing approval (user only)")
     approve.add_argument("text", help="what is approved, at most 300 characters")
     scope_flags(approve)

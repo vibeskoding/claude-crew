@@ -639,7 +639,7 @@ class SessionStartTests(Sandbox):
 
     def test_context_states_every_setting_and_its_source(self):
         context = self.decide_hook()["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("claude-crew profile: fast (default)", context)
+        self.assertIn("claude-crew agent-profile: fast (default)", context)
         self.assertIn("claude-crew delegation threshold: 5 tool calls (default).", context)
         self.assertIn("claude-crew delete mode: trash (default): move a file", context)
 
@@ -660,7 +660,7 @@ class SessionStartTests(Sandbox):
     def test_a_broken_prefs_module_keeps_the_decision_mode(self):
         with mock.patch.object(prefs, "resolve", side_effect=RuntimeError("x")):
             context = self.decide_hook()["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("claude-crew decision mode: manual (default).", context)
+        self.assertIn("claude-crew agent-decision: manual (default).", context)
         self.assertNotIn("profile", context)
 
 
@@ -677,7 +677,7 @@ class ShadowTests(Sandbox):
         found = prefs.shadows({"CLAUDE_CODE_EFFORT_LEVEL": "low"},
                               [self.settings({"env": {"CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"}})], "balanced")
         self.assertEqual(len(found), 2)
-        self.assertTrue(all(f.startswith("profile shadowed by CLAUDE_CODE_") for f in found))
+        self.assertTrue(all(f.startswith("agent-profile shadowed by CLAUDE_CODE_") for f in found))
 
     def test_model_list_and_effort_cap(self):
         for profile in prefs.PROFILES:

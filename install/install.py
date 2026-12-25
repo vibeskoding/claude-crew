@@ -60,7 +60,13 @@ GUARD_DIR = "claude-crew"                   # runtime folder in the config dir: 
 # Written in this order: crew_guard.py, which every tool call runs, comes after all it loads.
 GUARD_FILES = ("guard_lazy.py", "guard_lexer.py", "guard_options.py", "guard_paths.py", "guard_vars.py", "guard_moves.py", "guard_repo.py",
                "guard_cache.py", "ccrew.py", "permissions.json", "update.py", "sessions.py", "agent_watch.py",
-               "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py", "prefs.py", "guard_core.py", "crew_guard.py")
+               "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py", "prefs.py", "redact.py",
+               "guard_core.py", "crew_guard.py")
+REDACT_MARK = "redact.py"                   # identifies the secret redaction hooks (and shell prefix) in settings
+# The tools that run on this machine, so a placeholder in their input is swapped back for the real value.
+REDACT_PRE_MATCHER = "Bash|PowerShell|Monitor|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob"
+REDACT_HOOK_TIMEOUT_S = 10
+SHELL_PREFIX_ENV = "CLAUDE_CODE_SHELL_PREFIX"  # filters Bash tool and `!` output before Claude Code reads it
 GUARD_CORE = "guard_core.py"                # the guard itself; a runtime folder without it has no use for a cache
 GUARD_CACHES = "guard-*.cache"              # its compiled code, in the runtime folder of the user's config (guard_cache.py)
 GUARD_CACHE_TIMEOUT_S = 60
@@ -774,6 +780,29 @@ class Layout:
             return f'python3 -I "$CLAUDE_PROJECT_DIR/.claude/{GUARD_DIR}/{WATCH_MARK}" subagent-stop'
         return f'"{hook_python()}" -I "{self.runtime / WATCH_MARK}" subagent-stop'
 
+    def redact_command(self, verb: str) -> str:
+        """A secret redaction hook: `pre`, `post`, `prompt`, or `end` (redact.py)."""
+        if self.scope == "project":
+            python, script = "python3", f"$CLAUDE_PROJECT_DIR/.claude/{GUARD_DIR}/{REDACT_MARK}"
+        else:
+            python, script = f'"{hook_python()}"', self.runtime / REDACT_MARK
+        # A removed script (uninstall, rollback) must not block a running session; a failing one still blocks.
+        return f'test ! -f "{script}" || {python} -I "{script}" {verb}'
+
+    def shell_prefix(self):
+        """The shell prefix, or None where it cannot be written. A running session keeps this value after an uninstall,
+        so it is self-contained: only a Bash tool call, and only while the script exists, goes through it; hooks, MCP
+        servers, and everything once the script is gone run as they would without a prefix. Claude Code splits a prefix
+        at its last " -", so there is exactly one: the other options are quoted."""
+        python, script = hook_python(), str(self.runtime / REDACT_MARK)
+        unsafe = any(re.search(r"[\s\"'$`\\]", part) for part in (python, script))
+        if self.scope == "project" or os.name != "posix" or unsafe:
+            return None
+        return ("/bin/sh -c 's=bash; case \"$0\" in *snapshot-zsh-*) s=zsh;; esac; "
+                "case \"$0\" in *shell-snapshots/snapshot*|*\"pwd \"?\"P >|\"*) "
+                f"test \"-f\" \"{script}\" && exec \"{python}\" \"-I\" \"{script}\" shell \"$s\" \"$0\";; esac; "
+                "exec \"$s\" \"-c\" \"$0\"'")
+
     def rel(self, path: Path) -> str:
         return path.relative_to(self.base).as_posix()
 
@@ -1229,8 +1258,9 @@ class Planner:
                 del out["permissions"]
         hooks = dict(get_as(out, "hooks", dict, {}))
         entries = get_as(hooks, "PreToolUse", list, [])
-        for mark in (GUARD_MARK, DECIDE_MARK, CREWOFF_MARK, PREFS_MARK):
+        for mark in (GUARD_MARK, DECIDE_MARK, CREWOFF_MARK, PREFS_MARK, REDACT_MARK):
             entries = without_mark(entries, mark)
+        entries.append(self.redact_hook("pre", REDACT_PRE_MATCHER))
         entries.append({"matcher": "*", "hooks": [{"type": "command", "command": self.lay.guard_command(),
                                                    "timeout": GUARD_TIMEOUT_S, "onFailure": "block"}]})
         entries.append({"matcher": ASK_GATE_MATCHER, "hooks": [{"type": "command", "command": self.lay.decide_command("ask-gate"),
@@ -1254,16 +1284,42 @@ class Planner:
             # decide.py answer: with confirmation yolo and agent-decision auto, no prompt reaches the user
             hooks[event] = without_mark(get_as(hooks, event, list, []), DECIDE_MARK) + [dict(extra, hooks=[
                 {"type": "command", "command": self.lay.decide_command("answer"), "timeout": DECIDE_HOOK_TIMEOUT_S}])]
-        hooks["UserPromptSubmit"] = without_mark(get_as(hooks, "UserPromptSubmit", list, []), CREWOFF_MARK) + [
-            {"hooks": [{"type": "command", "command": self.lay.crewoff_command("prompt"), "timeout": CREWOFF_HOOK_TIMEOUT_S}]}]
-        posts = without_mark(get_as(hooks, "PostToolUse", list, []), WATCH_MARK)
+        hooks["UserPromptSubmit"] = without_mark(without_mark(get_as(hooks, "UserPromptSubmit", list, []), CREWOFF_MARK),
+                                                 REDACT_MARK) + [
+            {"hooks": [{"type": "command", "command": self.lay.crewoff_command("prompt"), "timeout": CREWOFF_HOOK_TIMEOUT_S}]},
+            self.redact_hook("prompt")]
+        hooks["SessionEnd"] = without_mark(get_as(hooks, "SessionEnd", list, []), REDACT_MARK) + [self.redact_hook("end")]
+        posts = without_mark(without_mark(get_as(hooks, "PostToolUse", list, []), WATCH_MARK), REDACT_MARK)
+        self.set_shell_prefix(tgt, out)
         posts.append({"matcher": WATCH_MATCHER, "hooks": [{"type": "command", "command": self.lay.watch_command(),
                                                            "timeout": WATCH_HOOK_TIMEOUT_S}]})
+        posts.append(self.redact_hook("post", "*"))
         hooks["PostToolUse"] = posts
         hooks["SubagentStop"] = without_mark(get_as(hooks, "SubagentStop", list, []), WATCH_MARK) + [
             {"hooks": [{"type": "command", "command": self.lay.stop_command(), "timeout": WATCH_HOOK_TIMEOUT_S}]}]
         out["hooks"] = hooks
         return out
+
+    def redact_hook(self, verb: str, matcher=None) -> dict:
+        """One secret redaction hook group. `onFailure: block`: a broken redactor must not let a secret through."""
+        entry = {"hooks": [{"type": "command", "command": self.lay.redact_command(verb),
+                            "timeout": REDACT_HOOK_TIMEOUT_S, "onFailure": "block"}]}
+        return dict({"matcher": matcher}, **entry) if matcher else entry
+
+    def set_shell_prefix(self, tgt: Target, settings: dict) -> None:
+        """Point CLAUDE_CODE_SHELL_PREFIX at the output filter. It takes one absolute command, so a project install,
+        which travels to other machines, cannot set it, and a prefix the user already has is kept."""
+        env = dict(get_as(settings, "env", dict, {}))
+        current = env.get(SHELL_PREFIX_ENV)
+        prefix = self.lay.shell_prefix()
+        if current and REDACT_MARK not in str(current):
+            self.notes.append(f"{tgt.rel}: kept your {SHELL_PREFIX_ENV}, so Bash and `!` output is NOT redacted.")
+        elif prefix is None:
+            self.notes.append(f"{tgt.rel}: Bash and `!` output is NOT redacted: that needs a global install with no "
+                              "space in the Python or runtime path.")
+        else:
+            env[SHELL_PREFIX_ENV] = prefix
+            settings["env"] = env
 
     def plan_settings(self, tgt: Target, template: dict, mode: str) -> None:
         tf = TextFile(tgt.data, tgt.path)
@@ -1866,6 +1922,24 @@ def remove_created_dirs(base: Path, record: dict) -> None:
             pass
 
 
+def remove_secret_tables(base: Path) -> None:
+    """Delete the secret redaction tables of a rolled-back install (redact.py): they hold real values, so they are not
+    parked in a backup. `base` is a config folder or a project; links are not followed."""
+    for runtime in (base / GUARD_DIR, base / ".claude" / GUARD_DIR):
+        folder = runtime / "secrets"
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        for table in (*folder.glob("*.json"), *folder.glob("*.out")):
+            try:
+                table.unlink()
+            except OSError:
+                print(f"could not delete {table}: delete it yourself, it holds secret values", file=sys.stderr)
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
+
+
 def restore(backup: Path, dry_run: bool = False) -> dict:
     """Put a backup back without losing data.
 
@@ -1888,6 +1962,7 @@ def restore(backup: Path, dry_run: bool = False) -> dict:
         lock = hold_guard_lock(record)
         try:
             execute_restore(backup, n, parks, writes, result)
+            remove_secret_tables(Path(record["base"]))
         finally:
             lock.release()
         remove_created_dirs(Path(record["base"]), record)

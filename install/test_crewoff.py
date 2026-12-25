@@ -1222,7 +1222,7 @@ class OtherCrewHooksTests(Sandbox):
         return json.loads(out.getvalue()) if out.getvalue() else None
 
     def test_the_decision_mode_context_is_not_given_to_claude_while_off_but_the_user_still_sees_the_approvals(self):
-        self.assertIn("decision mode: manual", self.decide_hook()["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("agent-decision: manual", self.decide_hook()["hookSpecificOutput"]["additionalContext"])
         with contextlib.redirect_stdout(io.StringIO()):
             code = self.decide.main(["approve", "push after green tests", "--global"], env=dict(self.env), cwd=str(self.proj))
         self.assertEqual(code, 0)
@@ -1294,7 +1294,7 @@ class OtherCrewHooksTests(Sandbox):
 
     def test_a_failing_switch_check_leaves_the_other_hooks_as_before(self):
         with mock.patch.object(crewoff, "is_off", side_effect=OSError("boom")):
-            self.assertIn("decision mode: manual", self.decide_hook()["hookSpecificOutput"]["additionalContext"])
+            self.assertIn("agent-decision: manual", self.decide_hook()["hookSpecificOutput"]["additionalContext"])
         with mock.patch.dict(os.environ, self.env), mock.patch.object(self.update.sys, "stdin", None):
             self.assertFalse(self.update.crew_is_off())
 

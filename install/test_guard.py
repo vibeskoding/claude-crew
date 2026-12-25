@@ -1114,18 +1114,18 @@ class SecretTests(GuardTestCase):
     def test_read_tool_secret_paths(self):
         self.check_tools([("Read", {"file_path": path}, S) for path in SECRET_PATHS])
 
-    def test_read_tool_non_secret_paths_are_unknown(self):
-        self.check_tools([("Read", {"file_path": path}, U) for path in NON_SECRET_PATHS])
+    def test_read_tool_non_secret_paths_are_reads(self):
+        self.check_tools([("Read", {"file_path": path}, R) for path in NON_SECRET_PATHS])
 
     def test_notebook_read_matches_read(self):
         self.check_tools([("NotebookRead", {"file_path": path}, S) for path in SECRET_PATHS[:12]]
-                         + [("NotebookRead", {"file_path": path}, U) for path in NON_SECRET_PATHS[:12]])
+                         + [("NotebookRead", {"file_path": path}, R) for path in NON_SECRET_PATHS[:12]])
 
     def test_grep_tool_path(self):
         self.check_tools(
             [("Grep", {"pattern": "KEY", "path": path}, S) for path in SECRET_PATHS]
-            + [("Grep", {"pattern": "KEY", "path": path}, U) for path in NON_SECRET_PATHS]
-            + [("Grep", {"pattern": "KEY"}, U), ("Grep", {"pattern": "KEY", "path": "src"}, U), ("Grep", {}, U)]
+            + [("Grep", {"pattern": "KEY", "path": path}, R) for path in NON_SECRET_PATHS]
+            + [("Grep", {"pattern": "KEY"}, R), ("Grep", {"pattern": "KEY", "path": "src"}, R), ("Grep", {}, R)]
         )
 
     def test_other_tools_are_unknown_even_on_secret_paths(self):
@@ -1135,7 +1135,7 @@ class SecretTests(GuardTestCase):
         self.check_tools(triples)
 
     def test_read_tool_without_a_path(self):
-        self.check_tools([("Read", {}, U)])
+        self.check_tools([("Read", {}, R), ("Glob", {"pattern": "*"}, R), ("LS", {}, R)])
 
 
 # ============================================================================
@@ -1162,7 +1162,7 @@ def mcp_forms(verb):
 
 class McpAndToolTests(GuardTestCase):
     def test_builtin_tools_are_unknown(self):
-        tools = ["Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Glob", "Agent", "Task", "Skill",
+        tools = ["Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "Skill",
                  "SendMessage", "TodoWrite", "ExitPlanMode", "BashOutput", "KillShell", "SomeFutureTool"]
         self.check_tools([(tool, {"url": "https://x.invalid", "pattern": "*"}, U) for tool in tools])
 
@@ -1876,8 +1876,8 @@ class TamperProtectionTests(GuardTestCase):
                          + [(tool, {"file_path": ".claude/settings.json"}, C) for tool in EDIT_TOOLS])
 
     def test_read_tools_on_guard_files_are_not_tamper(self):
-        self.check_tools([("Read", {"file_path": path}, U) for path in GUARD_FILES + SETTINGS_FILES])
-        self.check_tools([("Grep", {"pattern": "mode", "path": path}, U) for path in GUARD_FILES + SETTINGS_FILES])
+        self.check_tools([("Read", {"file_path": path}, R) for path in GUARD_FILES + SETTINGS_FILES])
+        self.check_tools([("Grep", {"pattern": "mode", "path": path}, R) for path in GUARD_FILES + SETTINGS_FILES])
 
     def test_bash_tamper_table(self):
         self.check_bash(TAMPER_BASH)
