@@ -18,7 +18,7 @@ from _frozen_importlib_external import MAGIC_NUMBER
 
 # The guard's own modules, next to this file, in load order: a module may import the ones before it. To add one: its name
 # here (which also makes it a protected runtime file), its file in GUARD_FILES of install.py, and its import in guard_core.py.
-SIBLINGS = ("guard_lazy", "guard_lexer", "guard_paths", "guard_options", "guard_vars", "guard_moves")
+SIBLINGS = ("guard_lazy", "guard_lexer", "guard_paths", "guard_options", "guard_vars", "guard_moves", "guard_repo")
 MODULES = (*SIBLINGS, "guard_core")
 FOLDER = os.path.dirname(os.path.realpath(__file__))
 INSTALLER_LOCK = ".claude-crew.lock"  # LOCK in install.py, in the folder above the guard's

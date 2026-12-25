@@ -80,11 +80,11 @@ Whoever starts a background command or agent stops it (`operating-principles` §
 3. **Verify** nothing you started still runs, and name in the report anything kept on purpose (a dev server the user wants) with how to stop it.
 
 ## Decision mode
-The working agreement (Decisions) sets the rule; `ccrew-decide` runs the command.
+The working agreement (Decisions) sets the rule; `ccrew-agent-decision` runs the command. With confirmation `yolo` and agent decision `auto`, never ask: every approval, irreversible and outward-facing actions included, is a yes, and you take the Recommendation and list it under "Decided for you". This overrides the steps below and every "ask" in this skill.
 1. **Mode.** Take it from the SessionStart reminder or `ccrew decide status`; the user's own "decide auto" or "decide ask" in the prompt overrides it for the session. Without a Decisions section in the loaded working agreement (a plugin-only load), stay in ask. Agents never decide for the user: they bring decisions to you with a Recommendation, and you apply the test.
 2. **Test** each decision against the five conditions, with the evidence cited by path, command, or URL and date. Any doubt fails the test: ask, in one batch. In auto, the installed hook denies the first AskUserQuestion after each user prompt once: recheck the conditions, and ask again only when one fails.
 3. **Standing approval** (both modes). It covers an action only when its text names it and the [approval matrix](approval-matrix.md) names the user as approver. Run `ccrew decide status` in this turn, quote the text, and cite its number; never widen it by analogy, and ask when the match is not clear.
-4. **Log.** Number auto decisions and actions taken under a standing approval for the session and list each under "Decided for you" in the next report (`ccrew-decide` gives the table).
+4. **Log.** Number auto decisions and actions taken under a standing approval for the session and list each under "Decided for you" in the next report (`ccrew-agent-decision` gives the table).
 5. **Undo.** On "undo #n", revert exactly that decision (revert its commit, restore its file, set the option back), verify, and report. When later work builds on it, list the knock-on changes and ask first.
 
 ## Patterns

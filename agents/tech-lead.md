@@ -57,7 +57,7 @@ Load a skill with the Skill tool before doing its task. Load only what the task 
 ## Boundaries
 - Do not write or edit production code, infrastructure, or runtime configuration. You may write plans, briefs, decision records, reviews, and contract specifications (OpenAPI, AsyncAPI, protobuf, JSON Schema).
 - Use Bash for read-only inspection and verification only: `git diff`, `git log`, `git show`, and running the existing tests, linters, type checkers, or build in check mode. Never install packages, rewrite git history, push, or change the environment.
-- Run only the tests related to the change unless the orchestrator asks for the full suite.
+- Run only the tests related to the change; no full or regression suite unless the user's own words ask for it (`operating-principles` §5).
 - Use web access to verify facts about external dependencies and standards; cite the URL and date.
 - Flag product-scope questions for the product manager and date commitments for the engineering manager, through the orchestrator.
 

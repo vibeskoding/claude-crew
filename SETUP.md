@@ -77,9 +77,9 @@ In one AskUserQuestion call, ask:
 2. "Enable agent teams (experimental)?"
    - **No (Recommended)**: subagents still message each other and the orchestrator. Flag: `--no-agent-teams`.
    - **Yes**: teammates share a task list. While it is on, every subagent Claude names starts as a teammate. Flag: `--agent-teams`.
-3. "Which permission mode should crew-guard enforce?" It applies to Bash and to the CLIs found on this machine (gcloud, kubectl, vault, op, and others; the preview lists them).
-   - **Strict (Recommended)**: changing or deleting resources and revealing secrets are blocked; everything else follows Claude Code's normal rules. Flag: `--permissions strict`. This is also what applies when no mode was ever chosen.
-   - **Ask**: changes and deletes ask you first; secrets stay blocked; everything else follows Claude Code's normal rules. Flag: `--permissions ask`.
+3. "Which confirmation level should crew-guard enforce?" It applies to Bash and to the CLIs found on this machine (gcloud, kubectl, vault, op, and others; the preview lists them).
+   - **Ask (Recommended)**: changes and deletes ask you first; secrets stay blocked; everything else follows Claude Code's normal rules. Flag: `--permissions ask`. This is also what applies when no level was ever chosen.
+   - **Strict**: changing or deleting resources and revealing secrets are blocked; everything else follows Claude Code's normal rules. Flag: `--permissions strict`.
    - **Yolo**: everything runs, secrets included. Claude Code's documentation recommends this only in isolated environments such as containers or VMs. Flag: `--permissions yolo`.
 4. "How should claude-crew update itself?"
    - **Auto (Recommended)**: at most once a day, when a session starts, claude-crew checks for a newer release and installs it in the background, as if you ran this setup again with your choices kept. Backup first, files you changed are kept, and a one-line result is shown in the next session. Flag: `--auto-update auto`.

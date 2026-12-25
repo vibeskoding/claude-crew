@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """ccrew: switch and inspect claude-crew's permission mode, list the CLIs the guard knows, and check the guard.
 
+    ccrew confirmation [strict|ask|yolo]    confirmation level, default ask (`mode` is an alias)
+    ccrew agent-decision [manual|auto]      who decides, default manual (`decide` and `ask` are aliases)
+    ccrew agent-profile [fast|balanced|deep]  default fast (`profile` is an alias)
     ccrew mode                              show the mode in effect here and where it comes from
     ccrew mode strict|ask|yolo --local      set it for this project: kept in your config (mode.json, keyed by project root),
                                             or in .claude/claude-crew.local.json when it is stricter than your config's mode
@@ -233,7 +236,8 @@ def cmd_mode(args) -> int:
 def report_conflicts(project: Path) -> None:
     rules = user_rules(project, session_env(project))
     if rules:
-        print("Your own deny and ask rules still apply in every mode (the guard cannot lift them):")
+        print("Your own deny rules always apply; your ask rules apply except when confirmation is yolo and agent decision is "
+              "auto:")
         for scope, kind, rule in rules[:30]:
             print(f"  {scope:<8} {kind:<5} {rule}")
         if len(rules) > 30:
@@ -492,7 +496,7 @@ def cmd_crew_switch(args) -> int:
 def parse_args(argv):
     p = argparse.ArgumentParser(prog="ccrew", description="claude-crew: permission mode, CLI detection, guard checks.")
     sub = p.add_subparsers(dest="command", required=True)
-    m = sub.add_parser("mode", help="show or set the permission mode")
+    m = sub.add_parser("confirmation", aliases=["mode"], help="show or set the confirmation level (strict, ask, yolo)")
     m.add_argument("mode", nargs="?", choices=guard.MODES)
     m.add_argument("--local", action="store_true", help="this project only")
     m.add_argument("--global", dest="global_", action="store_true", help="every project without a local mode")
@@ -518,7 +522,9 @@ def parse_args(argv):
     gp.add_argument("rest", nargs=argparse.REMAINDER)
     dc = sub.add_parser("decide", help="decision mode and standing approvals (see `ccrew decide --help`)", add_help=False)
     dc.add_argument("rest", nargs=argparse.REMAINDER)
-    for key, text in (("profile", "model and effort of the agents and the main session: fast, balanced, deep"),
+    for key, text in (("agent-decision", "agent decision (manual or auto) and standing approvals"),
+                      ("agent-profile", "agent profile: fast, balanced, deep"),
+                      ("profile","model and effort of the agents and the main session: fast, balanced, deep"),
                       ("delegate", "delegation threshold: work of at most N tool calls the orchestrator does itself"),
                       ("delete", "delete mode: trash or permanent")):
         sub.add_parser(key, help=text, add_help=False).add_argument("rest", nargs=argparse.REMAINDER)
@@ -538,16 +544,16 @@ def main(argv=None) -> int:
         return cmd_progress(argparse.Namespace(rest=argv[1:]))
     if argv[:1] == ["gpu"]:  # same: `ccrew gpu options --json` must reach gpu.py
         return cmd_gpu(argparse.Namespace(rest=argv[1:]))
-    if argv[:1] == ["decide"]:  # the guard reads this first word: decide.py runs only when it is first
+    if argv[:1] in (["agent-decision"], ["decide"]):  # the guard reads this first word: decide.py runs only when it is first
         import decide  # noqa: E402  (next to this file)
         return decide.main(argv[1:])
-    if argv[:1] in (["profile"], ["delegate"], ["delete"]):  # the guard's catalog reads this first word
+    if argv[:1] in (["agent-profile"], ["profile"], ["delegate"], ["delete"]):  # the guard's catalog reads this first word
         return prefs_module().main(argv)
     if argv[:1] in (["off"], ["on"]):  # the crew switch: the guard reads this first word too
         import crewoff  # noqa: E402  (next to this file)
         return crewoff.main(argv)
     args = parse_args(argv)
-    handler = {"mode": cmd_mode, "status": cmd_status, "detect": cmd_detect, "doctor": cmd_doctor,
+    handler = {"confirmation": cmd_mode, "agent-decision": cmd_decide, "agent-profile": cmd_prefs, "mode": cmd_mode,"status": cmd_status, "detect": cmd_detect, "doctor": cmd_doctor,
                "install-shim": cmd_install_shim, "update": cmd_update, "sessions": cmd_sessions,
                "gpu": cmd_gpu, "decide": cmd_decide, "off": cmd_crew_switch, "on": cmd_crew_switch,
                "profile": cmd_prefs, "delegate": cmd_prefs, "delete": cmd_prefs}[args.command]

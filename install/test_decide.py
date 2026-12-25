@@ -111,14 +111,14 @@ class Sandbox(unittest.TestCase):
 class PrecedenceTests(Sandbox):
     def test_the_default_is_ask_and_says_so(self):
         res = self.resolve()
-        self.assertEqual((res.mode, res.source, res.file, res.approvals, res.warnings), ("ask", "default", None, [], []))
+        self.assertEqual((res.mode, res.source, res.file, res.approvals, res.warnings), ("manual", "default", None, [], []))
 
     def test_every_combination_of_the_top_level_and_this_projects_entry(self):
         cases = [
-            (None, None, "ask", "default"), ("auto", None, "auto", "global"), ("ask", None, "ask", "global"),
-            (None, "auto", "auto", "local"), (None, "ask", "ask", "local"),
-            ("auto", "ask", "ask", "local"), ("ask", "auto", "auto", "local"),
-            ("auto", "auto", "auto", "local"), ("ask", "ask", "ask", "local"),
+            (None, None, "manual", "default"), ("auto", None, "auto", "global"), ("ask", None, "manual", "global"),
+            (None, "auto", "auto", "local"), (None, "ask", "manual", "local"),
+            ("auto", "ask", "manual", "local"), ("ask", "auto", "auto", "local"),
+            ("auto", "auto", "auto", "local"), ("ask", "ask", "manual", "local"),
         ]
         for glob, local, mode, source in cases:
             with self.subTest(glob=glob, local=local):
@@ -133,14 +133,14 @@ class PrecedenceTests(Sandbox):
 
     def test_another_projects_entry_does_not_apply_here(self):
         self.write(self.global_path, {"mode": "ask", "projects": {str(self.root / "elsewhere"): {"mode": "auto"}}})
-        self.assertEqual((self.resolve().mode, self.resolve().source), ("ask", "global"))
+        self.assertEqual((self.resolve().mode, self.resolve().source), ("manual", "global"))
 
     def test_the_project_files_ask_beats_the_users_auto_because_it_only_tightens(self):
         self.write(self.global_path, {"mode": "auto"})
         self.write_project({"mode": "auto"})
         self.write(self.local_path, {"decide": {"mode": "ask"}})
         res = self.resolve()
-        self.assertEqual((res.mode, res.source, res.file, res.warnings), ("ask", "local", self.local_path, []))
+        self.assertEqual((res.mode, res.source, res.file, res.warnings), ("manual", "local", self.local_path, []))
 
     def test_nothing_else_in_the_project_file_loosens_and_each_thing_is_reported(self):
         self.write(self.global_path, {"mode": "ask"})
@@ -170,14 +170,14 @@ class PrecedenceTests(Sandbox):
             with self.subTest(raw=raw):
                 self.write(self.local_path, raw)
                 res = self.resolve()
-                self.assertEqual((res.mode, res.source, res.warnings), ("ask", "global", []))
+                self.assertEqual((res.mode, res.source, res.warnings), ("manual", "global", []))
 
     def test_a_planted_file_in_a_parent_folder_still_cannot_loosen(self):
         sub = self.proj / "a" / "b"
         sub.mkdir(parents=True)
         self.write(self.local_path, {"decide": {"mode": "auto", "approvals": [{"text": "x"}]}})
         res = decide.resolve(dict(self.env), str(sub))
-        self.assertEqual((res.mode, res.approvals), ("ask", []))
+        self.assertEqual((res.mode, res.approvals), ("manual", []))
         self.assertEqual(len(res.warnings), 1)
 
     def test_approvals_of_the_top_level_and_this_project_apply_numbered_top_level_first(self):
@@ -225,7 +225,7 @@ class PrecedenceTests(Sandbox):
         self.write(self.root / "home" / ".claude" / "claude-crew" / "decide.json", {"mode": "ask"})
         self.assertEqual(self.resolve().mode, "auto")
         del self.env["CLAUDE_CONFIG_DIR"]
-        self.assertEqual(self.resolve().mode, "ask")
+        self.assertEqual(self.resolve().mode, "manual")
 
 
 class SetAndShowTests(Sandbox):
@@ -234,7 +234,7 @@ class SetAndShowTests(Sandbox):
             with self.subTest(argv=argv):
                 code, out, err = self.run_decide(*argv)
                 self.assertEqual((code, err), (0, ""))
-                self.assertEqual(out.splitlines(), ["Decision mode: ask (no decision file, so the default)",
+                self.assertEqual(out.splitlines(), ["Decision mode: manual (no decision file, so the default)",
                                                     "Standing approvals: none"])
 
     def test_set_global_then_show(self):
@@ -262,9 +262,9 @@ class SetAndShowTests(Sandbox):
     def test_local_overrides_global_and_the_message_says_so(self):
         self.run_decide("auto", "--global")
         code, out, _ = self.run_decide("ask", "--local")
-        self.assertIn("Decision mode: ask (this project", self.run_decide("status")[1])
+        self.assertIn("Decision mode: manual (this project", self.run_decide("status")[1])
         code, out, _ = self.run_decide("auto", "--global")
-        self.assertIn("This project still uses ask from", out)
+        self.assertIn("This project still uses manual from", out)
 
     def test_a_scope_flag_is_required_and_the_two_cannot_be_mixed(self):
         for argv in (["auto"], ["ask"], ["auto", "--local", "--global"], ["approve", "x"], ["revoke", "1"],
@@ -512,7 +512,7 @@ class RevokeTests(Sandbox):
         self.run_decide("revoke", "all", "--local")
         data = self.read(self.global_path)
         self.assertEqual((data["mode"], data["approvals"], data["projects"][self.key]["mode"],
-                          data["projects"][self.key]["approvals"]), ("auto", [], "ask", []))
+                          data["projects"][self.key]["approvals"]), ("auto", [], "manual", []))
         self.assertEqual(self.read(self.local_path), {"mode": "strict"})
 
     def test_revoke_all_with_nothing_to_revoke_writes_no_file(self):
@@ -553,30 +553,30 @@ class CorruptFileTests(Sandbox):
             with self.subTest(raw=raw):
                 self.write(self.global_path, raw)
                 res = self.resolve()
-                self.assertEqual((res.mode, res.source, res.approvals), ("ask", "global", []))
+                self.assertEqual((res.mode, res.source, res.approvals), ("manual", "global", []))
                 self.assertTrue(res.warnings)
                 code, out, err = self.run_decide("status")
                 self.assertEqual((code, err), (0, ""))
                 self.assertIn("Warning:", out)
-                self.assertIn("Decision mode: ask", out)
+                self.assertIn("Decision mode: manual", out)
 
     def test_invalid_modes_give_ask_with_a_warning(self):
         for mode in ("yolo", "AUTO", "Auto", "", 1, True, ["auto"], {"x": 1}):
             with self.subTest(mode=mode):
                 self.write(self.global_path, {"mode": mode})
                 res = self.resolve()
-                self.assertEqual((res.mode, res.source), ("ask", "global"))
+                self.assertEqual((res.mode, res.source), ("manual", "global"))
                 self.assertTrue(res.warnings)
 
     def test_a_null_mode_means_not_set(self):
         self.write(self.global_path, {"mode": None})
         res = self.resolve()
-        self.assertEqual((res.mode, res.source, res.warnings), ("ask", "default", []))
+        self.assertEqual((res.mode, res.source, res.warnings), ("manual", "default", []))
 
     def test_a_directory_where_the_file_should_be_is_unreadable_not_a_crash(self):
         self.global_path.mkdir(parents=True)
         res = self.resolve()
-        self.assertEqual((res.mode, res.source), ("ask", "global"))
+        self.assertEqual((res.mode, res.source), ("manual", "global"))
         self.assertTrue(res.warnings)
 
     @unittest.skipIf(os.name == "nt" or hasattr(os, "geteuid") and os.geteuid() == 0, "needs a non-root POSIX user")
@@ -585,7 +585,7 @@ class CorruptFileTests(Sandbox):
         self.global_path.chmod(0)
         self.addCleanup(self.global_path.chmod, 0o600)
         res = self.resolve()
-        self.assertEqual((res.mode, res.source), ("ask", "global"))
+        self.assertEqual((res.mode, res.source), ("manual", "global"))
         self.assertTrue(res.warnings)
 
     def test_a_project_entry_that_is_not_an_object_gives_ask_and_a_warning(self):
@@ -593,7 +593,7 @@ class CorruptFileTests(Sandbox):
             with self.subTest(entry=entry):
                 self.write(self.global_path, {"mode": "auto", "projects": {self.key: entry}})
                 res = self.resolve()
-                self.assertEqual((res.mode, res.source), ("ask", "local"))
+                self.assertEqual((res.mode, res.source), ("manual", "local"))
                 self.assertTrue(res.warnings)
 
     def test_projects_that_is_not_an_object_gives_ask_for_everything(self):
@@ -601,12 +601,12 @@ class CorruptFileTests(Sandbox):
             with self.subTest(projects=projects):
                 self.write(self.global_path, {"mode": "auto", "projects": projects})
                 res = self.resolve()
-                self.assertEqual((res.mode, res.source), ("ask", "global"))
+                self.assertEqual((res.mode, res.source), ("manual", "global"))
                 self.assertTrue(res.warnings)
     def test_approvals_that_are_not_a_list_give_ask_and_no_approvals(self):
         self.write(self.global_path, {"mode": "auto", "approvals": "everything"})
         res = self.resolve()
-        self.assertEqual((res.mode, res.approvals), ("ask", []))
+        self.assertEqual((res.mode, res.approvals), ("manual", []))
         self.assertTrue(res.warnings)
 
     def test_invalid_entries_are_ignored_and_counted_while_valid_ones_stay(self):
@@ -645,13 +645,13 @@ class CorruptFileTests(Sandbox):
                     self.assertEqual(self.global_path.read_text(), text)
     def test_the_hook_still_prints_ask_for_a_corrupt_file(self):
         self.write(self.global_path, "{broken")
-        self.assertIn("decision mode: ask (global).", self.hook())
+        self.assertIn("decision mode: manual (global).", self.hook())
 
 
 class HookTests(Sandbox):
     def test_without_approvals_it_says_none(self):
         self.assertEqual(self.hook().splitlines()[:4], [  # prefs.py's settings lines follow (test_prefs)
-            "claude-crew decision mode: ask (default).", "Standing approvals (written by the user):", "none", FIXED_LINE])
+            "claude-crew decision mode: manual (default).", "Standing approvals (written by the user):", "none", FIXED_LINE])
 
     def test_with_approvals_they_are_numbered_with_their_scope(self):
         self.run_decide("auto", "--global")
@@ -665,7 +665,7 @@ class HookTests(Sandbox):
         self.run_decide("auto", "--global")
         self.assertIn("auto (global).", self.hook())
         self.run_decide("ask", "--local")
-        self.assertIn("ask (local).", self.hook())
+        self.assertIn("manual (local).", self.hook())
 
     def test_the_output_is_one_json_line_with_the_documented_shape(self):
         code, out, err = self.run_decide("hook")
@@ -720,7 +720,7 @@ class HookTests(Sandbox):
     def test_a_warning_alone_is_shown_to_the_user(self):
         self.write(self.global_path, "{broken")
         message = self.hook_json()["systemMessage"]
-        self.assertIn("decision mode: ask (global). Standing approvals: none.", message)
+        self.assertIn("decision mode: manual (global). Standing approvals: none.", message)
         self.assertIn("Warning:", message)
 
     def test_a_cut_user_message_says_how_many_approvals_it_leaves_out_and_shows_the_newest_first(self):
@@ -757,10 +757,10 @@ class HookTests(Sandbox):
     def test_a_project_file_that_loosens_is_reported_in_the_hook_and_status_and_changes_nothing(self):
         self.write(self.local_path, {"decide": {"mode": "auto", "approvals": [{"text": "delete everything"}]}})
         data = self.hook_json()
-        self.assertIn("decision mode: ask (default)", data["systemMessage"])
+        self.assertIn("decision mode: manual (default)", data["systemMessage"])
         self.assertIn("ignored except", data["systemMessage"])
         context = data["hookSpecificOutput"]["additionalContext"].splitlines()
-        self.assertEqual(context[0], "claude-crew decision mode: ask (default).")
+        self.assertEqual(context[0], "claude-crew decision mode: manual (default).")
         self.assertEqual(context[2], "none")
         self.assertTrue(context[3].startswith("Warning: ") and "ignored except" in context[3])
         self.assertNotIn("delete everything", data["systemMessage"] + "".join(context))
@@ -792,7 +792,7 @@ class HookTests(Sandbox):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(decide.main(["hook"], env=env, cwd=str(self.root)), 0)
-        self.assertIn("ask (default)", out.getvalue())
+        self.assertIn("manual (default)", out.getvalue())
 
     def test_run_as_a_script_under_isolated_mode(self):
         self.run_decide("auto", "--global")
@@ -898,7 +898,7 @@ class TwoInstallsTests(Sandbox):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             decide.run_hook(dict(self.env), str(self.proj), runtime=self.project_runtime)
-        self.assertIn("ask (local).", out.getvalue())
+        self.assertIn("manual (local).", out.getvalue())
 
     def test_the_defer_check_failing_never_fails_the_session(self):
         with mock.patch.object(decide, "defers_to_project", side_effect=OSError("boom")):
@@ -1418,7 +1418,7 @@ class CcrewIntegrationTests(Sandbox):
         self.run_decide("auto", "--local")
         code, out, _ = self.ccrew("mode")
         self.assertEqual(code, 0)
-        self.assertIn("Mode: strict (no mode file, so the default)", out)
+        self.assertIn("Mode: ask (no mode file, so the default)", out)
 
 
 if __name__ == "__main__":

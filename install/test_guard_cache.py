@@ -26,7 +26,7 @@ SCRATCH = GUARD_DIR.parent.parent / ".cache" / "test-guard-cache"
 ENTRY = GUARD_DIR / "crew_guard.py"
 STAND_INS = {
     "guard_lexer.py": "SAYS = 'source'\n",
-    "guard_paths.py": "", "guard_options.py": "", "guard_vars.py": "", "guard_moves.py": "",
+    "guard_paths.py": "", "guard_options.py": "", "guard_vars.py": "", "guard_moves.py": "", "guard_repo.py": "",
     "guard_core.py": "import sys\nfrom guard_lexer import SAYS\n\n\ndef main():\n    sys.stdin.read()\n    print(SAYS)\n    return 0\n",
     "permissions.json": "{}",
 }

@@ -130,7 +130,7 @@ class Setting:
 
 
 SETTINGS = {s.key: s for s in (
-    Setting("profile", "balanced", PROFILES, "Profile"),
+    Setting("profile", "fast", PROFILES, "Agent profile"),
     Setting("delegate", 5, (), "Delegation threshold"),
     Setting("delete", "trash", DELETE_MODES, "Delete mode"),
 )}
@@ -602,6 +602,8 @@ def main(argv: Optional[Sequence[str]] = None, env: Optional[dict] = None, cwd: 
             return EXIT_OK
     env = dict(os.environ if env is None else env)
     cwd = cwd or os.getcwd()
+    if argv[:1] == ["agent-profile"]:
+        argv = ["profile"] + argv[1:]
     if all(a == "--json" for a in argv):
         argv = ["status"] + argv
     try:

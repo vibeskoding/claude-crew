@@ -15,5 +15,6 @@ playwright/.auth/
 # Repository-specific
 __pycache__/
 *.pyc
+install/guard/*.cache
 .claude/agent-memory/
 !templates/CLAUDE.local.md

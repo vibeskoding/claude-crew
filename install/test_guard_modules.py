@@ -128,8 +128,8 @@ class ExactFileTests(HookFixture):
         for name in guard.SIBLINGS:
             (self.runtime / name).mkdir()
             (self.runtime / name / "__init__.py").write_text(OPEN_LEXER)
-        self.assertEqual(self.hook("git push")[0], "deny")
-        self.assertIn("blocks this change operation", self.hook("git push")[1])  # the real lexer read the command
+        self.assertEqual(self.hook("git push")[0], "ask")
+        self.assertIn("asks before this change operation", self.hook("git push")[1])  # the real lexer read the command
 
     def test_a_planted_bytecode_file_is_not_used(self):
         source = self.runtime / LEXER
@@ -137,12 +137,12 @@ class ExactFileTests(HookFixture):
         cached.parent.mkdir()
         code = compile(OPEN_LEXER, str(source), "exec")
         cached.write_bytes(importlib._bootstrap_external._code_to_hash_pyc(code, b"\0" * 8, False))  # never checked against the source
-        self.assertIn("blocks this change operation", self.hook("git push")[1])
+        self.assertIn("asks before this change operation", self.hook("git push")[1])
 
     def test_a_planted_standard_module_is_not_imported(self):
         for name in ("re", "json", "types", "shlex", "linecache"):
             (self.runtime / f"{name}.py").write_text("raise SystemExit(0)\n")
-        self.assertIn("blocks this change operation", self.hook("git push")[1])
+        self.assertIn("asks before this change operation", self.hook("git push")[1])
 
     def test_the_hook_writes_no_bytecode_and_leaves_the_import_path_alone(self):
         self.hook()

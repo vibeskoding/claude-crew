@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s install -p 'test_definitions.py'
 Every row runs as its own subTest. Python 3.8+, standard library only.
 """
 import unittest
+from pathlib import Path
 
 import test_guard as base
 
@@ -93,6 +94,22 @@ class DefinitionFloorTests(unittest.TestCase):
         for command in SECRET_BEHIND_A_TABLE_NAME:
             with self.subTest(command=command):
                 self.assertEqual(guard.classify_bash(command), "secret")
+
+
+class RelatedTestsRuleTests(unittest.TestCase):
+    RULE = "No full or regression suite unless the user's own words ask for it"
+
+    def test_every_agent_preloads_the_principles_that_hold_the_rule(self):
+        root = Path(__file__).resolve().parent.parent
+        agents = sorted((root / "agents").glob("*.md"))
+        self.assertEqual(len(agents), 36)
+        for agent in agents:
+            with self.subTest(agent=agent.name):
+                front = agent.read_text(encoding="utf-8").split("---")[1]
+                self.assertRegex(front, r"(?m)^skills:.*(\n\s*-.*)*operating-principles")
+        for path in ("skills/operating-principles/SKILL.md", "templates/CLAUDE.md"):
+            with self.subTest(path=path):
+                self.assertIn(self.RULE, (root / path).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

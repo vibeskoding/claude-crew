@@ -58,7 +58,7 @@ PERSONAL_NOTES = ("\n## Personal notes\n<!-- Add your own notes here; the instal
 MAX_AGENTS_ENV = "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"
 GUARD_DIR = "claude-crew"                   # runtime folder in the config dir: the guard hook, ccrew, the CLI catalog
 # Written in this order: crew_guard.py, which every tool call runs, comes after all it loads.
-GUARD_FILES = ("guard_lazy.py", "guard_lexer.py", "guard_options.py", "guard_paths.py", "guard_vars.py", "guard_moves.py",
+GUARD_FILES = ("guard_lazy.py", "guard_lexer.py", "guard_options.py", "guard_paths.py", "guard_vars.py", "guard_moves.py", "guard_repo.py",
                "guard_cache.py", "ccrew.py", "permissions.json", "update.py", "sessions.py", "agent_watch.py",
                "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py", "prefs.py", "guard_core.py", "crew_guard.py")
 GUARD_CORE = "guard_core.py"                # the guard itself; a runtime folder without it has no use for a cache
@@ -88,7 +88,8 @@ DEFAULT_UPDATE_REPO = "https://github.com/vibeskoding/claude-crew.git"
 # history that every later release must still know (a user can update from any earlier one); the table is inert
 # until the source ships the new skill and no longer ships the old one. Never remove an entry.
 RENAMED_SKILLS = {"workspace-cleanup": "ccrew-cleanup", "workspace-progress": "ccrew-progress",
-                  "session-manager": "ccrew-sessions"}
+                  "session-manager": "ccrew-sessions", "ccrew-decide": "ccrew-agent-decision",
+                  "ccrew-profile": "ccrew-agent-profile"}
 GUARD_MARK = "crew_guard.py"                # identifies the guard's hook in settings
 LOCAL_MODE_FILE = "claude-crew.local.json"  # project: .claude/claude-crew.local.json, personal and git-ignored
 GLOBAL_MODE_FILE = "mode.json"              # global: <config>/claude-crew/mode.json
@@ -259,11 +260,15 @@ def inside_without_links(path: Path, base: Path) -> bool:
 
 
 def config_mode(lay) -> str:
-    """The mode your config sets for every project (mode.json in the global runtime folder), strict when there is none."""
+    """The mode your config sets for every project (mode.json in the global runtime folder): ask when nothing is set,
+    strict when the file is invalid."""
     data = read_bytes(lay.global_config / GUARD_DIR / GLOBAL_MODE_FILE)
+    if data is None:
+        return "ask"
     try:
-        mode = json.loads(data.decode("utf-8-sig")).get("mode") if data is not None else None
-    except (ValueError, AttributeError):
+        body = json.loads(data.decode("utf-8-sig"))
+        mode = body.get("mode", "ask" if "projects" in body else None)
+    except (ValueError, AttributeError, TypeError):
         mode = None
     return mode if mode in PERMISSION_MODES else "strict"
 
@@ -1245,6 +1250,10 @@ class Planner:
         starts.append({"matcher": "*", "hooks": [{"type": "command", "command": self.lay.crewoff_command("hook"),
                                                   "timeout": CREWOFF_HOOK_TIMEOUT_S}]})
         hooks["SessionStart"] = starts
+        for event, extra in (("PermissionRequest", {"matcher": "*"}), ("Elicitation", {})):
+            # decide.py answer: with confirmation yolo and agent-decision auto, no prompt reaches the user
+            hooks[event] = without_mark(get_as(hooks, event, list, []), DECIDE_MARK) + [dict(extra, hooks=[
+                {"type": "command", "command": self.lay.decide_command("answer"), "timeout": DECIDE_HOOK_TIMEOUT_S}])]
         hooks["UserPromptSubmit"] = without_mark(get_as(hooks, "UserPromptSubmit", list, []), CREWOFF_MARK) + [
             {"hooks": [{"type": "command", "command": self.lay.crewoff_command("prompt"), "timeout": CREWOFF_HOOK_TIMEOUT_S}]}]
         posts = without_mark(get_as(hooks, "PostToolUse", list, []), WATCH_MARK)
@@ -2104,8 +2113,9 @@ def permission_summary(args, lay: Layout) -> dict:
             mode = json.loads(data.decode("utf-8-sig")).get("mode") if data is not None else None
         except (ValueError, AttributeError):
             mode = None
-        source = "kept" if mode in PERMISSION_MODES else ("inherits the global mode, else strict" if lay.scope == "project" else "default")
-        mode = mode if mode in PERMISSION_MODES else "strict"
+        source = "kept" if mode in PERMISSION_MODES else ("inherits the global mode, else ask" if lay.scope == "project" else "default")
+        if mode not in PERMISSION_MODES:
+            mode = config_mode(lay)
         if lay.scope == "project" and source == "kept" and MODE_RANK[mode] > MODE_RANK[config_mode(lay)]:
             mode, source = config_mode(lay), "the project file is looser than your config and is ignored"
     return {"mode": mode, "source": source, "file": str(lay.mode_file), "hook": lay.guard_command()}

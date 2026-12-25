@@ -88,7 +88,7 @@ class Sandbox(unittest.TestCase):
 class ResolveTests(Sandbox):
     def test_defaults_without_a_file(self):
         res = self.resolve()
-        self.assertEqual((res["profile"], res["delegate"], res["delete"]), ("balanced", 5, "trash"))
+        self.assertEqual((res["profile"], res["delegate"], res["delete"]), ("fast", 5, "trash"))
         self.assertEqual({v.source for v in res.values.values()}, {"default"})
         self.assertEqual(res.warnings, [])
 
@@ -104,7 +104,7 @@ class ResolveTests(Sandbox):
             with self.subTest(bad=bad):
                 self.write({"delegate": 7, "profile": "turbo", "projects": {key: {"delegate": bad}}})
                 res = self.resolve()
-                self.assertEqual((res["delegate"], res["profile"]), (7, "balanced"))
+                self.assertEqual((res["delegate"], res["profile"]), (7, "fast"))
                 self.assertTrue(any("not valid" in w for w in res.warnings))
 
     def test_boundaries_zero_and_fifty_are_valid(self):
@@ -115,7 +115,7 @@ class ResolveTests(Sandbox):
     def test_an_unreadable_file_gives_the_safe_defaults_and_is_never_overwritten(self):
         self.write("{broken")
         res = self.resolve()
-        self.assertEqual((res["delete"], res["profile"], res["delegate"]), ("trash", "balanced", 5))
+        self.assertEqual((res["delete"], res["profile"], res["delegate"]), ("trash", "fast", 5))
         self.assertTrue(res.warnings)
         code, _, err = self.run_prefs("delete", "permanent", "--global")
         self.assertEqual(code, 1, err)
@@ -134,7 +134,7 @@ class ResolveTests(Sandbox):
     def test_nothing_in_the_project_folder_is_read(self):
         (self.proj / ".claude").mkdir()
         (self.proj / ".claude" / "claude-crew.local.json").write_text(json.dumps({"delete": "permanent", "profile": "deep"}))
-        self.assertEqual((self.resolve()["delete"], self.resolve()["profile"]), ("trash", "balanced"))
+        self.assertEqual((self.resolve()["delete"], self.resolve()["profile"]), ("trash", "fast"))
 
 
 class CommandTests(Sandbox):
@@ -158,7 +158,7 @@ class CommandTests(Sandbox):
 
     def test_status_json_has_every_setting(self):
         data = json.loads(self.ok("--json"))
-        self.assertEqual({data[k]["value"] for k in ("profile", "delegate", "delete")}, {"balanced", 5, "trash"})
+        self.assertEqual({data[k]["value"] for k in ("profile", "delegate", "delete")}, {"fast", 5, "trash"})
 
     def test_writes_keep_other_keys_and_are_private(self):
         self.write({"note": "kept", "projects": {"/x": {"delegate": 2}}})
@@ -327,7 +327,7 @@ class FailedCommandTests(Sandbox):
                     self.assertFalse(self.file.exists())
                     self.assert_untouched()
                     self.assertEqual(path.read_text(), bad)
-                    self.assertEqual(self.resolve()["profile"], "balanced")
+                    self.assertEqual(self.resolve()["profile"], "fast")
 
     def test_a_corrupt_prefs_file_stops_profile_before_the_settings_are_written(self):
         self.write("{broken")
@@ -602,11 +602,11 @@ class AgentHookTests(Sandbox):
     def test_fills_missing_model_and_effort_without_a_decision(self):
         out = self.hook({"subagent_type": "appsec-engineer", "prompt": "p", "description": "d"})
         self.assertEqual(out, {"hookEventName": "PreToolUse", "updatedInput": {
-            "subagent_type": "appsec-engineer", "prompt": "p", "description": "d", "model": value("security", "balanced")[0], "effort": value("security", "balanced")[1]}})
+            "subagent_type": "appsec-engineer", "prompt": "p", "description": "d", "model": value("security", "fast")[0], "effort": value("security", "fast")[1]}})
 
     def test_explicit_values_win(self):
         out = self.hook({"subagent_type": "agent-crew:tech-lead", "prompt": "p", "model": "haiku"})
-        self.assertEqual((out["updatedInput"]["model"], out["updatedInput"]["effort"]), ("haiku", value("judge", "balanced")[1]))
+        self.assertEqual((out["updatedInput"]["model"], out["updatedInput"]["effort"]), ("haiku", value("judge", "fast")[1]))
         self.assertIsNone(self.hook({"subagent_type": "tech-lead", "prompt": "p", "model": "haiku", "effort": "low"}))
 
     def test_the_project_profile_applies_and_task_is_the_same_tool(self):
@@ -614,7 +614,7 @@ class AgentHookTests(Sandbox):
         out = self.hook({"subagent_type": "backend-engineer", "prompt": "p"}, tool="Task")
         self.assertEqual((out["updatedInput"]["model"], out["updatedInput"]["effort"]), value("build", "deep"))
         out = self.hook({"subagent_type": "backend-engineer", "prompt": "p"}, cwd=self.other)
-        self.assertEqual((out["updatedInput"]["model"], out["updatedInput"]["effort"]), value("build", "balanced"))
+        self.assertEqual((out["updatedInput"]["model"], out["updatedInput"]["effort"]), value("build", "fast"))
 
     def test_other_agents_and_tools_are_untouched(self):
         for name in ("Explore", "Plan", "general-purpose", "fork", "other-plugin:tech-lead", "TECH-LEAD", "", None, 5):
@@ -639,7 +639,7 @@ class SessionStartTests(Sandbox):
 
     def test_context_states_every_setting_and_its_source(self):
         context = self.decide_hook()["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("claude-crew profile: balanced (default)", context)
+        self.assertIn("claude-crew profile: fast (default)", context)
         self.assertIn("claude-crew delegation threshold: 5 tool calls (default).", context)
         self.assertIn("claude-crew delete mode: trash (default): move a file", context)
 
@@ -660,7 +660,7 @@ class SessionStartTests(Sandbox):
     def test_a_broken_prefs_module_keeps_the_decision_mode(self):
         with mock.patch.object(prefs, "resolve", side_effect=RuntimeError("x")):
             context = self.decide_hook()["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("claude-crew decision mode: ask (default).", context)
+        self.assertIn("claude-crew decision mode: manual (default).", context)
         self.assertNotIn("profile", context)
 
 

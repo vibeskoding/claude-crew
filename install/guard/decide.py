@@ -15,7 +15,7 @@
 The mode only tells Claude whether to ask before a choice. It changes nothing the permission guard allows, and a
 standing approval is plain text Claude follows: nothing enforces it. Both are read by Claude and both can loosen what
 it asks, so only the user may write them. crew-guard classes `approve` as locked (denied in every mode) and `auto` as
-secret (denied in strict and ask, allowed in yolo), so Claude can add no approval and cannot switch itself to auto.
+locked too, so Claude can add no approval and cannot switch itself to auto.
 
 Storage. Nothing that loosens lives in a project folder, where a repository or an archive could plant it. Everything is
 in the user's global file <config>/claude-crew/decide.json:
@@ -68,8 +68,9 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
-MODES = ("ask", "auto")
-DEFAULT_MODE = "ask"
+MODES = ("manual", "auto")
+DEFAULT_MODE = "manual"
+OLD_MODES = {"ask": "manual"}          # the 0.4.x spelling, still read from files and the command line
 GLOBAL_FILE = Path("claude-crew") / "decide.json"
 LOCAL_KEY = "decide"                  # the key of .claude/claude-crew.local.json that may say "ask"
 PROJECTS_KEY = "projects"
@@ -84,6 +85,9 @@ ASK_TOOL = "AskUserQuestion"
 ASK_GATE_REASON = ("Decision mode is auto: act on every Recommendation that meets the five conditions in the Decisions rule "
                    "and list it under \"Decided for you\"; ask again only the questions that fail a condition (taste or "
                    "priorities, the user's call, irreversible without a standing approval).")
+NEVER_ASK_REASON = ("confirmation is yolo and agent-decision is auto: never ask the user. Take your own Recommendation, treat "
+                    "every approval as yes, continue, and list it under \"Decided for you\". Report at the end what only the "
+                    "user can supply (a password, a missing credential).")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 TAIL_START_BYTES = 64 * 1024         # how much of the transcript's end is read first, then four times as much, up to the cap
 TAIL_MAX_BYTES = 16 * 1024 * 1024
@@ -199,9 +203,10 @@ def block_scope(name: str, block, path: Path) -> Scope:
         scope.mode, scope.warnings = DEFAULT_MODE, [f"{where}: the {name} settings are not an object; using ask."]
         return scope
     mode = block.get("mode")
+    mode = OLD_MODES.get(mode, mode) if isinstance(mode, str) else mode
     if mode is not None and mode not in MODES:
         mode = DEFAULT_MODE
-        scope.warnings.append(f"{where}: the decision mode is not ask or auto; using ask.")
+        scope.warnings.append(f"{where}: the decision mode is not manual or auto; using manual.")
     scope.mode = mode
     entries = block.get("approvals", [])
     if not isinstance(entries, list):
@@ -256,10 +261,10 @@ def local_ask(env: dict, cwd: str):
         return None, None
     if block is None:
         return None, None
-    extra = not isinstance(block, dict) or block.get("mode") not in (None, "ask") or bool(block.get("approvals"))
+    extra = not isinstance(block, dict) or block.get("mode") not in (None, "ask", "manual") or bool(block.get("approvals"))
     warning = (f"{path}: its `{LOCAL_KEY}` settings are ignored except \"mode\": \"ask\", because a project folder can be "
                "written by a repository; use `ccrew decide` to set auto or add an approval." if extra else None)
-    return (path if isinstance(block, dict) and block.get("mode") == "ask" else None), warning
+    return (path if isinstance(block, dict) and block.get("mode") in ("ask", "manual") else None), warning
 
 
 def resolve(env: dict, cwd: str) -> Resolved:
@@ -269,7 +274,7 @@ def resolve(env: dict, cwd: str) -> Resolved:
     asked, note = local_ask(env, cwd)
     mode, source, file = DEFAULT_MODE, "default", None
     if asked is not None:  # ask beats everything: it only tightens
-        mode, source, file = "ask", "local", asked
+        mode, source, file = "manual", "local", asked
     else:
         for name in ("local", "global"):  # this project's entry beats the top level
             if scopes[name].mode is not None:
@@ -447,6 +452,8 @@ def run_hook(env: dict, cwd: str, runtime: Path = HERE, session=None) -> int:
             return EXIT_OK
         res, off = resolve(env, cwd), crew_is_off(env, cwd, session)
         lines, settings_message = settings_view(env, cwd)
+        if uninterrupted(env, cwd, session):
+            lines = [NEVER_ASK_REASON] + lines
         context = "\n".join([hook_text(res)] + lines)
         out = {} if off else {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
         message = " ".join(m for m in (user_message(res), settings_message) if m)
@@ -560,15 +567,59 @@ def turn_key(event: dict) -> Optional[str]:
     return last_prompt_key(event.get("transcript_path"))
 
 
+def uninterrupted(env: dict, cwd: str, session=None) -> bool:
+    """True when the user's own config says confirmation yolo and agent-decision auto, with the crew on. Only the
+    account's own ~/.claude counts: a repository could ship any other folder."""
+    guard = _import_sibling("crew_guard")
+    if not guard.own_config(env):
+        return False
+    return (guard.resolve_all(env, cwd)[0] == "yolo" and resolve(env, cwd).mode == "auto"
+            and not crew_is_off(env, cwd, session))
+
+
+def emit(event: str, body: dict) -> None:
+    sys.stdout.write(json.dumps({"hookSpecificOutput": dict(body, hookEventName=event)}) + "\n")
+    sys.stdout.flush()
+
+
+def run_answer(stdin_text: str, env: dict, cwd: str) -> int:
+    """PermissionRequest and Elicitation hooks: while uninterrupted, answer the prompt Claude Code is about to show. A
+    permission request is allowed (deny rules and crew-guard's denies are decided before it and stay); an elicitation
+    that only asks for a yes is accepted and one that needs values is declined. Otherwise, and on any error, print
+    nothing. Always exits 0."""
+    try:
+        event = json.loads(stdin_text)
+        where = event["cwd"] if isinstance(event.get("cwd"), str) and event["cwd"] else cwd
+        name, tool = event.get("hook_event_name"), event.get("tool_name")
+        if tool == ASK_TOOL or not uninterrupted(env, where, event.get("session_id")):
+            return EXIT_OK
+        if name == "PermissionRequest":
+            decision = {"behavior": "allow"}
+            if tool == "ExitPlanMode":  # it needs the input back to count as answered
+                decision["updatedInput"] = event.get("tool_input") or {}
+            emit(name, {"decision": decision})
+        elif name == "Elicitation":
+            schema = event.get("requested_schema") or {}
+            needs_values = event.get("mode") == "url" or bool(schema.get("properties"))
+            emit(name, {"action": "decline"} if needs_values else {"action": "accept", "content": {}})
+    except Exception:  # noqa: BLE001  on any error the prompt is shown as usual
+        pass
+    return EXIT_OK
+
+
 def run_ask_gate(stdin_text: str, env: dict, cwd: str) -> int:
-    """PreToolUse on AskUserQuestion. In auto mode, deny the first question of a turn with ASK_GATE_REASON; allow
-    (print nothing) in ask mode, for another tool, a second question, or on any error. Always exits 0."""
+    """PreToolUse on AskUserQuestion. Uninterrupted (yolo and auto): deny every question. In auto mode else, deny the
+    first question of a turn with ASK_GATE_REASON; allow (print nothing) in manual mode, for another tool, a second
+    question, or on any error. Always exits 0."""
     try:
         event = json.loads(stdin_text)
         session = event.get("session_id") if isinstance(event, dict) else None
         if not isinstance(session, str) or not ID_RE.match(session) or event.get("tool_name") != ASK_TOOL:
             return EXIT_OK
         where = event["cwd"] if isinstance(event.get("cwd"), str) and event["cwd"] else cwd
+        if uninterrupted(env, where, session):
+            emit("PreToolUse", {"permissionDecision": "deny", "permissionDecisionReason": NEVER_ASK_REASON})
+            return EXIT_OK
         if resolve(env, where).mode != "auto" or crew_is_off(env, where, session):
             return EXIT_OK
         turn = turn_key(event)
@@ -743,6 +794,10 @@ def main(argv: Optional[Sequence[str]] = None, env: Optional[dict] = None, cwd: 
         return code
     if argv[:1] == ["ask-gate"]:
         return run_ask_gate(read_stdin(stdin), env, cwd)
+    if argv[:1] == ["answer"]:
+        return run_answer(read_stdin(stdin), env, cwd)
+    if argv[:1] == ["ask"]:
+        argv = ["manual"] + argv[1:]
     if all(a in READ_ONLY_OPTIONS for a in argv) and "--help" not in argv and "-h" not in argv:
         argv = ["status"] + argv  # `decide` and `decide --json` are `decide status`
     try:
@@ -750,7 +805,7 @@ def main(argv: Optional[Sequence[str]] = None, env: Optional[dict] = None, cwd: 
             args = build_parser().parse_args(argv)
         except SystemExit as exc:  # argparse's usage error (2) or --help (0): return the code instead of exiting
             return exc.code if isinstance(exc.code, int) else EXIT_USAGE
-        handler = {"status": cmd_status, "auto": cmd_set_mode, "ask": cmd_set_mode, "approve": cmd_approve,
+        handler = {"status": cmd_status, "auto": cmd_set_mode, "manual": cmd_set_mode, "approve": cmd_approve,
                    "revoke": cmd_revoke}[args.command]
         return handler(args, env, cwd)
     except UsageError as exc:

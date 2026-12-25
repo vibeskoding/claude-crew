@@ -622,15 +622,15 @@ class ClassifyBashCatalogTests(GuardTestCase):
             ('python3 ~/.claude/claude-crew/decide.py ask-gate', R), ('python3 -I ~/.claude/claude-crew/decide.py ask-gate', R),
             ('python3 /tmp/x/decide.py ask-gate', U), ('ccrew decide ask-gate approve', R),  # a second word is not a verb
             ('ccrew decide ask_gate', L), ('ccrew decide ASK-GATE', L), ('ccrew decide askgate', L),
-            ('ccrew decide auto --local', S), ('ccrew decide auto --global', S), ('ccrew decide ask --local', R),
+            ('ccrew decide auto --local', L), ('ccrew decide auto --global', L), ('ccrew decide ask --local', R),
             ('ccrew decide ask --global', R), ('ccrew decide revoke 1 --local', R), ('ccrew decide revoke all --global', R),
             ('ccrew decide approve "x" --global', L), ('ccrew decide approve "x" --local', L),
             ('ccrew decide approve --global -- "x"', L), ('ccrew decide approve', L), ('ccrew decide approve --help', L),
             ('ccrew decide --global approve "x"', L),  # decide.py rejects it, but the word is still there
             ('python3 ~/.claude/claude-crew/decide.py status', R), ('python3 -I ~/.claude/claude-crew/decide.py hook', R),
-            ('python3 ~/.claude/claude-crew/decide.py', R), ('python3 ~/.claude/claude-crew/decide.py auto --global', S),
-            ('python3 /tmp/x/decide.py auto --global', S), ('/opt/other/ccrew decide auto --local', S),
-            ('ccrew decide auto', S), ('env ccrew decide auto --global', S), ('echo auto | xargs ccrew decide', L),
+            ('python3 ~/.claude/claude-crew/decide.py', R), ('python3 ~/.claude/claude-crew/decide.py auto --global', L),
+            ('python3 /tmp/x/decide.py auto --global', L), ('/opt/other/ccrew decide auto --local', L),
+            ('ccrew decide auto', L), ('env ccrew decide auto --global', L), ('echo auto | xargs ccrew decide', L),
             ('ccrew decide AUTO --global', L),
             ('python3 ~/.claude/claude-crew/decide.py revoke 2 --local', R),
             ('python3 ~/.claude/claude-crew/decide.py approve "x" --global', L),
@@ -1295,7 +1295,7 @@ class RuntimeTrustTests(GuardTestCase):
             (f"python3 {cfg}/claude-crew/progress.py --json", R),
             (f"python3 {proj}/.claude/claude-crew/progress.py M1 --dir x", R),
             (f"python3 {cfg}/claude-crew/decide.py status --json", R), (f"python3 {cfg}/claude-crew/decide.py hook", R),
-            (f"python3 -I {proj}/.claude/claude-crew/decide.py auto --local", S),
+            (f"python3 -I {proj}/.claude/claude-crew/decide.py auto --local", L),
             (f"python3 {cfg}/claude-crew/decide.py approve x --global", L),
             (f"python3 -I {proj}/.claude/claude-crew/decide.py approve x --local", L),
             ("python3 .claude/claude-crew/agent_watch.py ack a1", R),                       # relative to the call's cwd
@@ -1537,8 +1537,8 @@ class TamperProtectionTests(GuardTestCase):
             ("diff decide.py decide.py.bak", R), ("stat decide.json", R), ("echo decide", R), ("printf 'decide\\n'", R),
             ("git diff decide.py", R), ("git show HEAD:install/guard/decide.py", R), ("kubectl get pods -l app=decide", R),
             # claude-crew's own tools keep the classes the guard gives them
-            ("ccrew decide status", R), ("ccrew decide ask --local", R), ("ccrew decide auto --global", S),
-            ("ccrew decide approve x --global", L), ("env ccrew decide auto --global", S), ("sudo ccrew decide status", C),
+            ("ccrew decide status", R), ("ccrew decide ask --local", R), ("ccrew decide auto --global", L),
+            ("ccrew decide approve x --global", L), ("env ccrew decide auto --global", L), ("sudo ccrew decide status", C),
             # words that only contain it are not it
             ("python3.12 -m unittest test_decide", U), ("python3 -c 'decided = 1'", U), ("tool decide2", U), ("tool my-decide x", U),
             ("tool decide_x", U), ("tool undecided", U), ("git commit -m 'decided later'", U),
@@ -1857,7 +1857,7 @@ class TamperProtectionTests(GuardTestCase):
         self.check_bash([
             ("ccrew update", C), ("ccrew update --check", R), ("ccrew update policy auto", C),
             ("ccrew mode", R), ("ccrew mode strict", R), ("ccrew mode ask", S), ("ccrew mode yolo --global", S),
-            ("ccrew decide ask --local", R), ("ccrew decide revoke all --global", R), ("ccrew decide auto --global", S),
+            ("ccrew decide ask --local", R), ("ccrew decide revoke all --global", R), ("ccrew decide auto --global", L),
             ("ccrew decide approve x --global", L),
             ("python3 /x/install/install.py --scope global --mode combine --json", U),
             ("python3 /x/install/install.py --permissions yolo", S),
@@ -1959,10 +1959,10 @@ CORRUPT_RAW = [
 
 # (local file, global file, expected mode, expected source); None = file absent, str = raw content
 VALID_SCENARIOS = [
-    (None, None, "strict", "default"),
+    (None, None, "ask", "default"),
     # a project file may only tighten: it is honoured when stricter than the user's config (strict by default), else ignored
-    ({"mode": "strict"}, None, "strict", "default"), ({"mode": "ask"}, None, "strict", "default"),
-    ({"mode": "yolo"}, None, "strict", "default"),
+    ({"mode": "strict"}, None, "strict", "local"), ({"mode": "ask"}, None, "ask", "default"),
+    ({"mode": "yolo"}, None, "ask", "default"),
     (None, {"mode": "strict"}, "strict", "global"), (None, {"mode": "ask"}, "ask", "global"), (None, {"mode": "yolo"}, "yolo", "global"),
     ({"mode": "yolo"}, {"mode": "strict"}, "strict", "global"), ({"mode": "strict"}, {"mode": "yolo"}, "strict", "local"),
     ({"mode": "ask"}, {"mode": "yolo"}, "ask", "local"), ({"mode": "ask"}, {"mode": "strict"}, "strict", "global"),
@@ -2050,7 +2050,7 @@ class ResolveModeTests(ModeFixture):
 
     def test_config_dir_wins_over_home_and_home_is_ignored_when_it_is_set(self):
         self._write(self.home / ".claude" / "claude-crew" / "mode.json", {"mode": "yolo"})
-        self.assertEqual(guard.resolve_mode(self.env(), str(self.project)), ("strict", "default", None))
+        self.assertEqual(guard.resolve_mode(self.env(), str(self.project)), ("ask", "default", None))
         self.set_global({"mode": "ask"})
         self.assertEqual(guard.resolve_mode(self.env(), str(self.project)), ("ask", "global", None))
 
@@ -2091,7 +2091,7 @@ class ResolveModeTests(ModeFixture):
         elsewhere = self.root / "elsewhere" / "deep"
         elsewhere.mkdir(parents=True)
         self._write(self.root / "elsewhere" / ".claude" / "claude-crew.local.json", {"mode": "yolo"})
-        self.assertEqual(guard.resolve_mode(self.env(), str(elsewhere)), ("strict", "default", None))
+        self.assertEqual(guard.resolve_mode(self.env(), str(elsewhere)), ("ask", "default", None))
 
     def test_walk_up_from_cwd_when_project_dir_is_unset(self):
         deep = self.project / "src" / "pkg" / "deep"
@@ -2114,7 +2114,7 @@ class ResolveModeTests(ModeFixture):
     def test_walk_up_with_nothing_found_falls_to_global_then_default(self):
         deep = self.project / "src"
         deep.mkdir()
-        self.assertEqual(guard.resolve_mode(self.env(project=False), str(deep)), ("strict", "default", None))
+        self.assertEqual(guard.resolve_mode(self.env(project=False), str(deep)), ("ask", "default", None))
         self.set_global({"mode": "yolo"})
         self.assertEqual(guard.resolve_mode(self.env(project=False), str(deep)), ("yolo", "global", None))
 
@@ -2160,7 +2160,7 @@ class ResolveModeTests(ModeFixture):
 
     def test_a_committed_yolo_project_file_does_not_switch_the_guard_to_yolo(self):
         self.set_local({"mode": "yolo"})  # what a cloned repository can ship (P-3)
-        self.assertEqual(guard.resolve_mode(self.env(), str(self.project)), ("strict", "default", None))
+        self.assertEqual(guard.resolve_mode(self.env(), str(self.project)), ("ask", "default", None))
         self.set_global({"mode": "ask"})
         self.assertEqual(guard.resolve_mode(self.env(), str(self.project)), ("ask", "global", None))
 
@@ -2190,7 +2190,7 @@ class ResolveModeTests(ModeFixture):
         self.assertEqual(guard.resolve_mode(self.env(project=other), str(other)), ("strict", "global", None))
         self.set_global({"projects": {self.key(): {"mode": "ask"}}})  # a file that only holds project entries
         self.assertEqual(guard.resolve_mode(self.env(), str(self.project)), ("ask", "local", None))
-        self.assertEqual(guard.resolve_mode(self.env(project=other), str(other)), ("strict", "default", None))
+        self.assertEqual(guard.resolve_mode(self.env(project=other), str(other)), ("ask", "default", None))
 
     def test_the_project_entry_comes_first_then_a_stricter_project_file_may_tighten_it(self):
         self.set_global({"mode": "ask", "projects": {self.key(): {"mode": "yolo"}}})
@@ -2264,7 +2264,7 @@ class ResolveModeTests(ModeFixture):
 
     def test_a_local_file_with_only_decide_settings_leaves_the_mode_to_the_global_file(self):
         for local in ({"decide": {"mode": "auto"}}, {"decide": {}}, {"decide": {"approvals": []}}, {"decide": "x"}):
-            for glob, expected in ((None, ("strict", "default", None)), ({"mode": "ask"}, ("ask", "global", None)),
+            for glob, expected in ((None, ("ask", "default", None)), ({"mode": "ask"}, ("ask", "global", None)),
                                    ({"mode": "yolo"}, ("yolo", "global", None))):
                 with self.subTest(local=local, glob=glob):
                     self.set_local(local)
@@ -2353,14 +2353,14 @@ class RunTests(ModeFixture):
                     out = self.call(self.payload("Bash", {"command": command}))
                     self.assert_decision(out, MATRIX[mode][cls])
 
-    def test_default_mode_is_strict_without_any_file(self):
+    def test_default_mode_is_ask_without_any_file(self):
         for cls, command in CLASS_SAMPLES:
             with self.subTest(cls=cls, command=command):
-                self.assert_decision(self.call(self.payload("Bash", {"command": command})), MATRIX["strict"][cls])
+                self.assert_decision(self.call(self.payload("Bash", {"command": command})), MATRIX["ask"][cls])
 
-    def test_env_without_any_claude_variables_is_strict(self):
+    def test_env_without_any_claude_variables_asks(self):
         out = self.call(self.payload("Bash", {"command": "rm -rf x"}), env={"HOME": str(self.home)})
-        self.assert_decision(out, "deny")
+        self.assert_decision(out, "ask")
 
     def test_non_bash_tools_end_to_end(self):
         rows_ = [
@@ -2590,8 +2590,8 @@ class StandingApprovalTests(RunCallFixture):
                     inner = self.run_call(tool, tool_input, permission_mode)
                     self.assertEqual(inner["permissionDecision"], "deny")
 
-    def test_auto_is_a_loosening_the_guard_denies_in_strict_and_ask_and_allows_in_yolo(self):
-        for mode, expected in (("strict", "deny"), ("ask", "deny"), ("yolo", "allow")):
+    def test_auto_that_is_not_stored_is_denied_in_every_mode(self):
+        for mode, expected in (("strict", "deny"), ("ask", "deny"), ("yolo", "deny")):
             self.set_global({"mode": mode})
             for command in ("ccrew decide auto --global", "ccrew decide auto --local",
                             f"python3 {self.config}/claude-crew/decide.py auto --local"):
@@ -3048,8 +3048,8 @@ class AppsecRegressionTests(unittest.TestCase):
             env = dict(os.environ, CLAUDE_PROJECT_DIR=tmp, CLAUDE_CONFIG_DIR=str(folder / "cfg"))
             out = sp.run([sys.executable, "-I", str(folder / "crew_guard.py")], input=json.dumps(hook),
                          capture_output=True, text=True, env=env, timeout=30)
-            self.assertIn('"permissionDecision": "deny"', out.stdout)
-            self.assertIn("blocks this destroy operation", out.stdout)  # the deny is the classification, not a load failure
+            self.assertIn('"permissionDecision": "ask"', out.stdout)
+            self.assertIn("asks before this destroy operation", out.stdout)  # the deny is the classification, not a load failure
 
 
 class DecidedAfterAppsecTests(unittest.TestCase):

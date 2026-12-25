@@ -1286,7 +1286,7 @@ class Guard(Base):
         code, out = self.run_cli("--mode", "combine", "--profile", "minimal")
         self.assertIn(note, out["notes"])
         self.assertEqual(json.loads((self.proj / ".claude/.claude-crew.json").read_text())["notices"], ["project-mode-ignored"])
-        self.assertEqual(out["permissions"]["mode"], "strict")
+        self.assertEqual(out["permissions"]["mode"], "ask")
         self.assertIn("ignored", out["permissions"]["source"])
         code, out = self.run_cli("--mode", "combine")
         self.assertNotIn(note, out["notes"])  # once
@@ -1321,8 +1321,8 @@ class Guard(Base):
     def test_no_flag_writes_no_mode_file(self):  # true negative: no file means strict, or the global mode in a project
         code, out = self.run_cli("--profile", "minimal")
         self.assertFalse((self.proj / ".claude/claude-crew.local.json").exists())
-        self.assertEqual(out["permissions"]["mode"], "strict")
-        self.assertEqual(out["permissions"]["source"], "inherits the global mode, else strict")
+        self.assertEqual(out["permissions"]["mode"], "ask")
+        self.assertEqual(out["permissions"]["source"], "inherits the global mode, else ask")
 
     def test_invalid_permissions_value_is_refused(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
@@ -1937,7 +1937,7 @@ class DecideHook(Base):
         self.assertEqual(done.returncode, 0, done.stderr)
         context = json.loads(done.stdout)["hookSpecificOutput"]
         self.assertEqual(context["hookEventName"], "SessionStart")
-        self.assertIn("decision mode: ask (default).", context["additionalContext"])
+        self.assertIn("decision mode: manual (default).", context["additionalContext"])
 
     def pre_tool_use(self, root=None) -> list:
         settings = json.loads(((root or self.proj) / ".claude/settings.json").read_text())
@@ -2021,7 +2021,7 @@ class DecideHook(Base):
         self.run_cli("--profile", "minimal", scope="project")
         printed = self.run_registered_hooks([self.home, self.proj])  # both registered: Claude Code runs both
         self.assertEqual(len(printed), 1)
-        self.assertIn("decision mode: ask (default).", json.loads(printed[0])["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("decision mode: manual (default).", json.loads(printed[0])["hookSpecificOutput"]["additionalContext"])
         shutil.rmtree(self.home / ".claude")
         self.assertEqual(len(self.run_registered_hooks([self.proj])), 1)  # project only
 
@@ -2437,7 +2437,7 @@ class HookMatching(Base):
                 ours = [h["command"] for g in hooks[event][1:] for h in g["hooks"]]
                 self.assertTrue(ours and all("/claude-crew/" in c for c in ours), event)
         counts = [sum(install.runs_script(h["command"], s) for ev in hooks.values() for g in ev for h in g["hooks"]) for s in self.SCRIPTS]
-        self.assertEqual(counts, [1, 1, 2, 3, 1, 2])  # guard, updater; decide: hook + ask-gate; crewoff: 3 events; prefs; watch: 2 events
+        self.assertEqual(counts, [1, 1, 4, 3, 1, 2])  # guard, updater; decide: hook, ask-gate, answer on 2 events; crewoff: 3 events; prefs; watch: 2 events
 
     def test_old_claude_crew_entries_at_any_path_and_on_windows_are_still_upgraded(self):
         old = [{"type": "command", "command": c} for c in (
@@ -3696,11 +3696,11 @@ class SetupDoc(unittest.TestCase):
         self.assertIn("to restart Claude Code sessions that are already running", report)
         self.assertIn("/add-dir", report)
 
-    def test_permission_mode_question_defaults_to_strict(self):  # E1
+    def test_permission_mode_question_defaults_to_ask(self):  # E1
         profile = self.text[self.text.index("## 5. Profile"):self.text.index("## 6. Preview")]
-        self.assertIn("**Strict (Recommended)**", profile)
-        self.assertLess(profile.index("**Strict (Recommended)**"), profile.index("**Ask**"))
-        self.assertLess(profile.index("**Ask**"), profile.index("**Yolo**"))
+        self.assertIn("**Ask (Recommended)**", profile)
+        self.assertLess(profile.index("**Ask (Recommended)**"), profile.index("**Strict**"))
+        self.assertLess(profile.index("**Strict**"), profile.index("**Yolo**"))
         for flag in ("--permissions strict", "--permissions ask", "--permissions yolo"):
             self.assertIn(flag, profile)
         self.assertIn("never loosen it", profile)

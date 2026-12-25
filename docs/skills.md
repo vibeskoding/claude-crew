@@ -28,8 +28,8 @@
 | `business-case` | 3 | Build a decision-ready business case |
 | `capacity-planning` | 3 | Calculate a team's net capacity in person-days for a period from roster, allocation, working days, public… |
 | `ccrew-cleanup` | 0 | Free disk: build output, language caches, stale `.cache/` scratch, merged worktrees and branches, unused Docker objects (installed with every full profile) |
-| `ccrew-decide` | 0 | Show or switch decision mode (ask or auto), explain standing approvals and the "Decided for you" report (installed with every full profile) |
-| `ccrew-profile` | 0 | Show or switch the agent profile (fast, balanced, deep) globally or for this project (installed with every full profile) |
+| `ccrew-agent-decision` | 0 | Show or switch agent decision (manual or auto), explain standing approvals and the "Decided for you" report (installed with every full profile) |
+| `ccrew-agent-profile` | 0 | Show or switch the agent profile (fast, balanced, deep) globally or for this project (installed with every full profile) |
 | `ccrew-delegate` | 0 | Show or set the delegation threshold N globally or for this project (installed with every full profile) |
 | `ccrew-delete` | 0 | Show or switch the delete mode (trash or permanent) and preview or empty trash/ (installed with every full profile) |
 | `ccrew-progress` | 0 | Answer "progress?" in one screen: milestones and programs with bars and labelled estimates, what runs, what is blocked, decisions waiting on the user (installed with every full profile) |

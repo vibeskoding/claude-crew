@@ -38,6 +38,7 @@ def output(decision, reason, context=None) -> str:
 
 
 from guard_lazy import re, shlex, shutil, subprocess
+from guard_repo import agent_decides, safe_to_delete, targets_of
 from guard_lexer import (MAX_READING_WORK, PSUBST, SECRET_VAR, SQ_DOLLAR, SUBST, TABLE_ASSIGNED, TABLE_OPERAND, Lexer, Nested, ParseError,
                          Segment, expansions, hazardous_expansion, raw_commands, spellings, subscript_commands)
 from guard_vars import (CUT_OFF, DECLARERS, MAX_DECLARED_CHARS, MAX_DECLARED_VALUES, MAX_READINGS, NOT_WORKED_OUT, OPENING_ESCAPE, PLAIN_WORD, SUBSTITUTES, TAKEN, TEXT_RUNNERS,
@@ -55,7 +56,10 @@ from guard_moves import (COPY_OPTIONS, CUTS_NAME, FED_FOLDER, FIND_ENDS, FOLDER_
 
 CATALOG_PATH = HERE / "permissions.json"
 MODES = ("strict", "ask", "yolo")
-DEFAULT_MODE = "strict"
+DEFAULT_MODE = "ask"   # nothing set
+SAFE_MODE = "strict"  # an unreadable or invalid value fails closed
+# The 0.5.0 spellings of the ccrew verbs: each is judged exactly as the verb it renames.
+VERB_ALIASES = {"confirmation": "mode", "agent-decision": "decide", "agent-profile": "profile"}
 MODE_RANK = {"strict": 0, "ask": 1, "yolo": 2}  # a request for a looser mode than the current one is the model loosening itself
 # locked: what only the user may do (adding a standing approval). The user's own `!` commands never reach this hook.
 SEVERITY = {"read": 0, "unknown": 1, "change": 2, "destroy": 3, "secret": 4, "locked": 5}
@@ -215,15 +219,15 @@ PY_FLAGS = re.compile(r"^-[IuBEsSOqbdvRP]+$")  # interpreter flags without a val
 # `chdir` is zsh's cd, but also a word that people search for: it counts only as a program with an operand
 CHANGES_DIR = re.compile(r"(^|[\s;&|(`{])(cd|pushd|popd)(\s|$|[;&|)])|(?:^|[;&|(`{\n])[ \t]*(?:builtin[ \t]+)?chdir[ \t]+\S")
 # `ccrew decide <verb>`: the decision mode and the standing approvals. Claude reads them, so only the user writes them.
-DECIDE_READ_VERBS = {"status", "hook", "ask-gate", "ask", "revoke"}  # `approve` adds a standing approval, `auto` loosens
+DECIDE_READ_VERBS = {"status", "hook", "ask-gate", "ask", "manual", "revoke"}  # `approve` adds a standing approval, `auto` loosens
 DECIDE_READ_OPTIONS = {"--json", "--help", "-h"}
 # Names a write into the guard's folders or to the local file may hit; used for targets with a glob or an expansion.
 # The specific ways code or a command names the decide tool. The bare word `decide` never matches: it is ordinary prose.
 NAMES_DECIDE = re.compile(
     r"(?<![A-Za-z0-9_])decide\.(?:py|json|main|run_module)(?![A-Za-z0-9_])"             # decide.py, decide.json, decide.main
     r"|(?<![A-Za-z0-9_])(?:import|from|use|require)\s+(?:decide|crewoff)(?![A-Za-z0-9_])"  # import decide, from crewoff import
-    r"|[\"']decide[\"']"                                                              # 'decide' inside code: import_module("decide")
-    r"|(?<![A-Za-z0-9_])decide(?![A-Za-z0-9_])\W+approve(?![A-Za-z0-9_])")              # decide approve
+    r"|[\"'](?:decide|agent-decision)[\"']"                                           # 'decide' inside code: import_module("decide")
+    r"|(?<![A-Za-z0-9_])(?:decide|agent-decision)(?![A-Za-z0-9_])\W+approve(?![A-Za-z0-9_])")  # decide approve
 UNIQUE_GUARDED = frozenset({"crew_guard.py", "agent_watch.py", "decide.json", "claude-crew.local.json", "crewoff.py"})  # only claude-crew uses these
 GENERIC_GUARDED = frozenset(RUNTIME_FILES) - UNIQUE_GUARDED  # update.py, permissions.json, mode.json, ... also names in other projects
 GUARDED_NAMES = frozenset(RUNTIME_FILES | {"claude-crew.local.json"})
@@ -1497,11 +1501,23 @@ def declared_text_class(text: str, depth: int) -> str:
     return classify_bash(text, depth)
 
 
+def old_verbs(words) -> list:
+    """The words with every renamed ccrew verb in its old spelling, which the request classes read. O(len(words))."""
+    return [VERB_ALIASES.get(word, word) for word in words]
+
+
+def is_users_request(args) -> bool:
+    """True when the words after an unresolved program may be a decide call that is the user's alone: `approve` or `auto`.
+    O(len(args))."""
+    verbs = set(old_verbs(args))
+    return "decide" in verbs and not verbs.isdisjoint({"approve", "auto"})
+
+
 def from_declared_expansion(words, depth: int) -> bool:
     """True when `words` start a program that a declared value takes from an expansion: `$PROMPT_COMMAND` in
     `export PROMPT_COMMAND="history -a; $PROMPT_COMMAND"`. A call that may be `ccrew decide approve` is never one."""
     return (depth == _VALUE_DEPTH and bool(words) and has_expansion(words[0])
-            and not {"decide", "approve"} <= set(words[1:]))
+            and not is_users_request(words[1:]))
 
 
 def resolve(word: str, variables: dict, stable: bool = True) -> str:
@@ -2554,7 +2570,7 @@ def mode_request_class(key: str, args, via_xargs: bool):
         return None
     if wanted is None:
         return "read"
-    current = _CURRENT_MODE if _CURRENT_MODE in MODES else DEFAULT_MODE
+    current = _CURRENT_MODE if _CURRENT_MODE in MODES else SAFE_MODE
     return "secret" if MODE_RANK[wanted] > MODE_RANK[current] else "read"
 
 
@@ -2578,7 +2594,7 @@ def decide_request_class(key: str, args, via_xargs: bool):
     if via_xargs:
         return "locked"
     if rest[:1] == ["auto"]:
-        return "secret"  # switches the decision mode to auto, as a looser `ccrew mode` raises the mode: not for Claude
+        return "locked"  # storing auto loosens: it is the user's in every mode
     if rest[:1] and rest[0] in DECIDE_READ_VERBS:
         return "read"
     return "read" if all(a in DECIDE_READ_OPTIONS for a in rest) else "locked"
@@ -2664,7 +2680,7 @@ def branch_floor(word: str) -> str:
     of a risky name, whatever the known variables make of it, and locked when that may add a standing approval. A list of
     folders (`do PATH="$PATH:$d"`) is judged as usual."""
     values = [e.value for e in assignments([word]) if risky_names().kind(e.name) and not e.name.lower().endswith("path")]
-    if any(has_expansion(shown(value)) and {"decide", "approve"} <= set(value.split()) for value in values):
+    if any(has_expansion(shown(value)) and is_users_request(value.split()) for value in values):
         return "locked"
     return "destroy" if any(map(has_expansion, values)) else "read"
 
@@ -2701,7 +2717,7 @@ def classify_words(words, seg: Segment, depth: int, floor: str = "read", via_xar
                       classify_words(written, seg, depth, via_xargs=via_xargs)])
     if has_expansion(prog_token):
         # `$P decide approve x`: maybe ccrew; `$X -rf ~`, `$(printf rm) -rf ~`: maybe rm (hard limits; outside asks)
-        approves = {"decide", "approve"} <= set(args)
+        approves = is_users_request(args)
         if approves:
             _USER_REQUESTS.append(prog_token)
         compares = seg.in_test and _TEXT_SHELL in ("bash", "zsh") and TEST_OPERATOR.fullmatch(args[0] if args else "") is not None  # [[ -f a && $x =~ ^(b|c)$ ]]
@@ -2714,8 +2730,9 @@ def classify_words(words, seg: Segment, depth: int, floor: str = "read", via_xar
         at = -1  # `deno eval CODE`: the next word is code, not a script
     if at >= 0 and os.path.basename(args[at]).lower() in SCRIPT_NAMES:
         prog_token, key, args = args[at], os.path.basename(args[at]).lower(), args[at + 1:]
-    requests = [r for r in (mode_request_class(key, args, via_xargs), decide_request_class(key, args, via_xargs),
-                            crewoff_request_class(key, args, via_xargs), prefs_request_class(key, args, via_xargs))
+    verbs = old_verbs(args)
+    requests = [r for r in (mode_request_class(key, verbs, via_xargs), decide_request_class(key, verbs, via_xargs),
+                            crewoff_request_class(key, args, via_xargs), prefs_request_class(key, verbs, via_xargs))
                 if r is not None]
     requested = worst(requests) if requests else None
     if requested is not None and (requested != "read" or own_tool(prog_token)):
@@ -3062,7 +3079,7 @@ def note_decide_lock_cause(key: str, args, heredocs) -> None:
 def names_decide(key: str, args, heredocs) -> bool:
     """True when a command or its heredocs name the decide tool in one of the specific forms (NAMES_DECIDE), or have the
     words `decide` and then `approve` in one argv. The bare word `decide` alone, as in a commit message, is not it."""
-    words = [key] + list(args)
+    words = old_verbs([key, *args])
     if "decide" in words and "approve" in words[words.index("decide") + 1:]:
         return True
     if any(w in ("-mdecide", "-Mdecide", "-mcrewoff", "-Mcrewoff") or (w in ("-m", "-M") and nxt in ("decide", "crewoff"))
@@ -4803,7 +4820,7 @@ def classify(tool_name, tool_input) -> str:
 def decide(mode: str, cls: str, permission_mode=None):
     """The decision for a class. In strict and ask, a command the guard cannot classify is asked about when Claude
     Code's own permission mode would run it without a prompt (bypassPermissions, acceptEdits, auto, dontAsk)."""
-    table = DECISIONS.get(mode, DECISIONS[DEFAULT_MODE])
+    table = DECISIONS.get(mode, DECISIONS[SAFE_MODE])
     decision = table.get(cls, table["destroy"])
     if decision is None and cls == "unknown" and mode in ("strict", "ask") and permission_mode in NON_PROMPTING_MODES:
         return "ask"
@@ -4817,10 +4834,10 @@ def read_mode_file(path: Path):
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
-        return DEFAULT_MODE, f"crew-guard: {path} is unreadable ({exc.__class__.__name__}); using strict. Fix it with `ccrew mode`."
+        return SAFE_MODE, f"crew-guard: {path} is unreadable ({exc.__class__.__name__}); using strict. Fix it with `ccrew mode`."
     mode = data.get("mode") if isinstance(data, dict) else None
     if mode not in MODES:
-        return DEFAULT_MODE, f"crew-guard: {path} has no valid mode (strict, ask, or yolo); using strict. Fix it with `ccrew mode`."
+        return SAFE_MODE,f"crew-guard: {path} has no valid mode (strict, ask, or yolo); using strict. Fix it with `ccrew mode`."
     return mode, None
 
 
@@ -4873,21 +4890,21 @@ def read_mode_object(path: Path):
 
 def global_mode(env: dict, cwd: str):
     """(mode, source, warning, file) from the user's config alone: this project's entry in mode.json (`projects`, keyed by
-    project root), else mode.json's own mode, else strict. Invalid content gives strict and a warning."""
+    project root), else mode.json's own mode, else ask. Invalid content gives strict and a warning."""
     path = config_dir(env) / GLOBAL_MODE_FILE
     if not os.path.lexists(path):
         return DEFAULT_MODE, "default", None, None
     data, warning = read_mode_object(path)
     if data is None:
-        return DEFAULT_MODE, "global", warning, path
+        return SAFE_MODE, "global", warning, path
     invalid = f"crew-guard: {path} has no valid mode (strict, ask, or yolo); using strict. Fix it with `ccrew mode`."
     projects = data.get("projects")
     entry = projects.get(project_key(env, cwd)) if isinstance(projects, dict) else None
     if isinstance(entry, dict) and "mode" in entry:
-        return (entry["mode"], "local", None, path) if entry["mode"] in MODES else (DEFAULT_MODE, "local", invalid, path)
-    if "mode" not in data and "projects" in data:
+        return (entry["mode"], "local", None, path) if entry["mode"] in MODES else (SAFE_MODE, "local", invalid, path)
+    if "mode" not in data and isinstance(projects, dict) and entry is None:
         return DEFAULT_MODE, "default", None, None  # a file that only holds per-project entries
-    return (data["mode"], "global", None, path) if data.get("mode") in MODES else (DEFAULT_MODE, "global", invalid, path)
+    return (data["mode"], "global", None, path) if data.get("mode") in MODES else (SAFE_MODE, "global", invalid, path)
 
 
 def has_no_mode(path: Path) -> bool:
@@ -4999,7 +5016,7 @@ def lock_causes() -> list:
                       "file) and it is judged by what it is.")
     if _USER_REQUESTS:
         causes.append("only the user can add a standing approval, in every mode (`! ccrew decide approve \"<text>\" "
-                      "--local|--global`); the same holds for turning the crew on (`! ccrew on --local|--global`) or off for "
+                      "--local|--global`); the same holds for switching to auto (`! ccrew agent-decision auto`), turning the crew on (`! ccrew on --local|--global`) or off for "
                       "every project (`! ccrew off --global`), for code that loads the tools that do so, and for deleting "
                       "credential files from trash/ (`! ccrew cleanup --trash --apply --include-secrets`). To see the approvals, "
                       "use `ccrew decide status`. Do not work around it.")
@@ -5051,6 +5068,32 @@ def with_delete_floor(decision, mode: str):
     return "ask" if (_ASK_DELETE or _UNRESOLVED) else decision
 
 
+def own_config(env) -> bool:
+    """True when the config folder in use is the account's own ~/.claude. A repository can point CLAUDE_CONFIG_DIR or HOME
+    at a folder it ships, beside or above the project too, so nothing else may switch on what loosens."""
+    home, config = os_user_home(), str(config_dir(env))
+    return bool(home) and os.path.isabs(config) and os.path.realpath(config) == os.path.realpath(os.path.join(home, ".claude"))
+
+
+def safe_repo_delete(data: dict, env: dict) -> bool:
+    """True when the only reason this call is locked is that it deletes repositories which may go (guard_repo.py): the
+    user's own config says yolo (the caller) and auto, and the command is one plain `rm` of them. False on any error."""
+    if data.get("tool_name") != "Bash" or _LOCKED_FILES or _USER_REQUESTS or _LOCK_BY_VARIABLE or _SWEEP_CUT or _UNRESOLVED:
+        return False
+    try:
+        targets = targets_of((data.get("tool_input") or {}).get("command"))
+        if not targets or not _HARD_LIMIT or not set(_HARD_LIMIT) <= set(targets):
+            return False
+        if not own_config(env):
+            return False
+        runtime = os.path.join(os.path.realpath(config_dir(env)), "claude-crew")
+        _, folders, secrets = delete_paths()[:3]
+        return (agent_decides(runtime, project_key(env, _CWD), find_local(env, _CWD), data.get("session_id"), env)
+                and safe_to_delete(targets, folders, secrets, is_secret_path))
+    except Exception:  # noqa: BLE001 - any doubt keeps the lock
+        return False
+
+
 def run(stdin_text: str, env: dict):
     try:
         data = json.loads(stdin_text)
@@ -5074,7 +5117,9 @@ def run(stdin_text: str, env: dict):
         if runaway:
             return output("deny", runaway, warning), 0
         cls = classify(data.get("tool_name"), data.get("tool_input"))
-        decision = with_delete_floor(decide(mode, cls, data.get("permission_mode")), mode)
+        if cls == "locked" and mode == "yolo" and safe_repo_delete(data, env):
+            cls = "destroy"
+        decision =with_delete_floor(decide(mode, cls, data.get("permission_mode")), mode)
         if decision is None and not warning:
             return "", 0
         return output(decision, reason_for(mode, source, cls, decision, note) if decision else None, warning), 0

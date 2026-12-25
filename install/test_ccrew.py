@@ -144,7 +144,7 @@ class Mode(Base):
     def test_default_is_strict_without_any_file(self):
         code, out, _ = self.run_ccrew("mode")
         self.assertEqual(code, 0)
-        self.assertIn("Mode: strict (no mode file, so the default)", out)
+        self.assertIn("Mode: ask (no mode file, so the default)", out)
 
     def test_set_local_writes_the_file_and_wins_over_global(self):
         code, out, _ = self.run_ccrew("mode", "yolo", "--global")
@@ -179,6 +179,8 @@ class Mode(Base):
         for mode in ("strict", "ask", "yolo"):
             with self.subTest(mode=mode):
                 shutil.rmtree(self.config / "claude-crew", ignore_errors=True)
+                (self.config / "claude-crew").mkdir(parents=True)
+                (self.config / "claude-crew/mode.json").write_text(json.dumps({"mode": "strict"}))
                 code, out, _ = self.run_ccrew("mode", mode, "--local")
                 self.assertEqual(code, 0)
                 self.assertFalse((self.proj / ".claude/claude-crew.local.json").exists())
@@ -210,7 +212,7 @@ class Mode(Base):
         other.mkdir()
         subprocess.run([GIT, "init", "-q", str(other)], check=True)
         os.chdir(other)
-        self.assertIn("Mode: strict (no mode file, so the default)", self.run_ccrew("mode")[1])
+        self.assertIn("Mode: ask (no mode file, so the default)", self.run_ccrew("mode")[1])
 
     def test_a_looser_project_file_is_ignored_and_the_status_says_so(self):
         path = self.proj / ".claude/claude-crew.local.json"
@@ -219,8 +221,8 @@ class Mode(Base):
         for argv in (("mode",), ("status",)):
             with self.subTest(argv=argv):
                 code, out, _ = self.run_ccrew(*argv)
-                self.assertIn("Mode: strict (no mode file, so the default)", out)
-                self.assertIn("says yolo, which is looser than the strict your config sets here, so it is ignored", out)
+                self.assertIn("Mode: ask (no mode file, so the default)", out)
+                self.assertIn("says yolo, which is looser than the ask your config sets here, so it is ignored", out)
                 self.assertIn("ccrew mode yolo --local", out)
         self.run_ccrew("mode", "yolo", "--local")  # the user's own decision, kept in the config
         self.assertIn("Mode: yolo (this project", self.run_ccrew("mode")[1])
@@ -228,7 +230,7 @@ class Mode(Base):
     def test_doctor_shows_an_ignored_project_file(self):
         self.register_guard()
         path = self.proj / ".claude/claude-crew.local.json"
-        path.write_text(json.dumps({"mode": "ask"}))
+        path.write_text(json.dumps({"mode": "yolo"}))
         code, out, _ = self.run_ccrew("doctor")
         self.assertIn("is looser than", out)
 
@@ -276,7 +278,7 @@ class Mode(Base):
     def test_lists_the_users_own_deny_and_ask_rules(self):
         (self.config / "settings.json").write_text(json.dumps({"permissions": {"deny": ["Bash(curl *)"], "ask": ["Bash(make deploy)"], "allow": ["Bash(ls)"]}}))
         code, out, _ = self.run_ccrew("mode", "yolo", "--local")
-        self.assertIn("still apply in every mode", out)
+        self.assertIn("deny rules always apply; your ask rules apply except", out)
         self.assertIn("deny  Bash(curl *)", out)
         self.assertIn("ask   Bash(make deploy)", out)
         self.assertNotIn("Bash(ls)", out)
@@ -425,7 +427,7 @@ class Prefs(Base):
         self.assertIn("not valid JSON", err)
         self.assertFalse(self.prefs_file.exists())
         self.assertFalse((self.config / "claude-crew" / "prefs.log").exists())
-        self.assertIn("Profile: balanced (default)", self.run_ccrew("profile")[1])
+        self.assertIn("Agent profile: fast (default)", self.run_ccrew("profile")[1])
 
     def test_profile_refuses_a_linked_settings_file_and_says_so(self):
         target = self.tmp / "target.json"

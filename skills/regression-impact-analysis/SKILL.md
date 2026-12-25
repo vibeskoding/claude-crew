@@ -9,7 +9,7 @@ description: Work out what a change can break and pick the minimal sufficient re
 - Start from the diff, not the ticket. The ticket states intent; the diff states what changed.
 - Trace both directions: what the changed code calls (behaviour it now relies on) and what calls it (behaviour it can break), up to the public boundaries — endpoints, screens, events, jobs.
 - Indirect changes count: configuration, feature flags, lockfiles, schema, data, build and pipeline files, runtime versions.
-- Select the minimal sufficient set: every affected high-risk area gets a test at the right level. The full suite still runs on its normal cadence; selection never replaces it permanently.
+- Select the minimal sufficient set: every affected high-risk area gets a test at the right level. Run only the tests that cover the changed code and its direct dependents: no full or regression suite unless the user's own words ask for it (CI schedules stay as they are).
 - State what the selected set does not cover. An uncovered high-risk area needs a new test or a residual risk accepted by a named decider.
 - Know the blind spots of tool-based selection: reflection, dynamic imports, configuration, data, and calls across services.
 
@@ -47,20 +47,20 @@ Tool examples, verified 2026-11-28: `jest --findRelatedTests <files>` and `jest 
 4. **Map existing tests** to each area with name and level; mark gaps.
 5. **Select** per area: the lowest-level tests that cover the changed behaviour, contract tests for affected consumers, end-to-end smoke tests for affected critical journeys. Design missing tests with `test-case-design`.
 6. **Run** the selection; send intermittent failures to `flaky-test-triage`.
-7. **Report** what is not covered, the residual risk, and when the full suite runs next.
+7. **Report** what is not covered and the residual risk.
 
 ## Output
 | # | Affected area | Why affected (change, `path:line`) | Entry points and consumers | Risk | Tests selected | Level | Gap or new test | Result |
 |---|---|---|---|---|---|---|---|---|
 
-Then: **Not covered** (area, reason, residual risk, options with one **Recommendation**), the commands run with results, and the next full-suite run.
+Then: **Not covered** (area, reason, residual risk, options with one **Recommendation**), and the commands run with results.
 
 ## Quality checklist
 - [ ] Every changed file is classified, including configuration, lockfiles, schema, and pipeline files.
 - [ ] Callers and dependents are traced to public boundaries with `path:line` evidence.
 - [ ] Every affected high-risk area has a selected test or an accepted residual risk.
 - [ ] Affected contracts have consumer-side and provider-side checks.
-- [ ] The selection states what it does not cover and when the full suite runs.
+- [ ] The selection states what it does not cover.
 
 ## Pitfalls
 - Selecting only tests in the changed module and missing consumers of a shared component.

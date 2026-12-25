@@ -1,6 +1,6 @@
 # Approval matrix
 
-Agents prepare; the orchestrator executes after the approval below. One approval covers one artifact (by SHA-256 or exact text), one scope, and one window. A standing approval the user added (`ccrew decide`) counts only on rows the user approves, only for the action its text names, and never skips a precondition.
+Agents prepare; the orchestrator executes after the approval below. One approval covers one artifact (by SHA-256 or exact text), one scope, and one window. A standing approval the user added (`ccrew decide`) counts only on rows the user approves, only for the action its text names, and never skips a precondition. With confirmation `yolo` and agent decision `auto` (the user's own config), the user is never asked: an approval below that needs the user is a yes, listed under "Decided for you"; preconditions still apply.
 
 | Action | Prepared by | Approved by | Precondition |
 |---|---|---|---|

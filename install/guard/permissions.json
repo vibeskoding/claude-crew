@@ -5240,7 +5240,7 @@
      "decide"
     ],
     [
-     "secret",
+     "locked",
      "decide auto"
     ],
     [
@@ -5249,6 +5249,12 @@
     ],
     ["read", "profile"],
     ["change", "profile", ["arg:*"]],
+    ["read", "agent-profile"],
+    ["change", "agent-profile", ["arg:*"]],
+    ["read", "confirmation"],
+    ["read", "agent-decision"],
+    ["locked", "agent-decision auto"],
+    ["locked", "agent-decision approve"],
     ["read", "delegate"],
     ["change", "delegate", ["arg:*"]],
     ["read", "delete"],
@@ -5712,6 +5718,10 @@
     ],
     [
      "read",
+     "manual"
+    ],
+    [
+     "read",
      "revoke"
     ],
     [
@@ -5719,7 +5729,7 @@
      "approve"
     ],
     [
-     "secret",
+     "locked",
      "auto"
     ]
    ]
@@ -5734,6 +5744,8 @@
     ["read", "agent"],
     ["read", "profile"],
     ["change", "profile", ["arg:*"]],
+    ["read", "agent-profile"],
+    ["change", "agent-profile", ["arg:*"]],
     ["read", "delegate"],
     ["change", "delegate", ["arg:*"]],
     ["read", "delete"],

@@ -9,7 +9,7 @@ Five commands crew-guard classes as read, one answer. `ccrew` is the shim on PAT
 
 ## Rules
 - Run, never recall: every value in the answer comes from a command run in this turn.
-- crew-guard treats all five commands as read in every mode. Change nothing here: a mode switch, an update, or a fix goes to `ccrew-decide`, `ccrew-update`, or the user.
+- crew-guard treats all five commands as read in every mode. Change nothing here: a mode switch, an update, or a fix goes to `ccrew-agent-decision`, `ccrew-update`, or the user.
 - `ccrew update --check` contacts the release repository (15 s limit) and records the result in `<runtime>/update.json`; it installs nothing.
 - No runtime (neither `ccrew` on PATH nor `<runtime>/ccrew.py`; a plugin-only load has none): say the guard, decision mode, and updater are not installed, and point to the Install section of the claude-crew `README.md` (one prompt that runs `SETUP.md`; the bare-minimum profile installs the runtime). Do not emulate the tools by hand.
 - `ccrew decide` exits 2 with "invalid choice" on a runtime older than 0.3.7: report "decision mode: needs update" and offer `ccrew-update`.
