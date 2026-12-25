@@ -210,7 +210,7 @@ DRY_RUN_VALUES = {"", "client", "server", "true", "all"}
 RUNTIME_FILES = {"crew_guard.py", "ccrew.py", "permissions.json", "mode.json", "update.py", "sessions.py",
                  "agent_watch.py", "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "decide.json",
                  "update.json", "update.lock", "update.log", "crewoff.py", "crewoff.json", "prefs.py", "prefs.json",
-                 "prefs.log", "guard_cache.py", "redact.py"} | {f"{name}.py" for name in MODULES}
+                 "prefs.log", "guard_cache.py"} | {f"{name}.py" for name in MODULES}
 RUNTIME_TOOLS = {"ccrew", "ccrew.py", "update.py", "sessions.py", "agent_watch.py", "cleanup.py", "progress.py",
                  "decide.py", "gpu.py", "crewoff.py", "prefs.py"}
 RUNTIME_SCRIPTS = RUNTIME_TOOLS - {"ccrew"}

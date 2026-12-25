@@ -1225,10 +1225,10 @@ class Guard(Base):
         self.assertEqual(code, 0)
         hooks = self.settings()["hooks"]
         self.assertEqual(hooks["PreToolUse"][0], {"matcher": "Bash", "hooks": [mine]})
-        self.assertEqual(len(hooks["PreToolUse"]), 6)  # the empty Edit group is gone; guard, ask gate, crew gate, profile, redaction added once
+        self.assertEqual(len(hooks["PreToolUse"]), 5)  # the empty Edit group is gone; the guard, ask gate, crew gate, and profile hook are added once
         self.assertEqual(len(guard_entries(self.settings())), 1)
         self.assertEqual(hooks["PostToolUse"][0], {"matcher": "*", "hooks": [mine]})  # the user's hook first, then
-        self.assertEqual([e["matcher"] for e in hooks["PostToolUse"]], ["*", "Agent|Task", "*"])  # watchdog, redaction
+        self.assertEqual([e["matcher"] for e in hooks["PostToolUse"]], ["*", "Agent|Task"])  # the agent watchdog
 
     def set_config_mode(self, mode: str) -> None:
         """The mode your config (the global mode.json) sets for every project; a project file may only be stricter."""
@@ -1456,32 +1456,18 @@ class AgentWatchHook(Base):
 
     def posts(self, root=None) -> list:
         settings = json.loads(((root or self.proj) / ".claude/settings.json").read_text())
-        return [e for e in settings.get("hooks", {}).get("PostToolUse", [])  # the redactor's entry has its own test
-                if not any("redact.py" in h["command"] for h in e["hooks"])]
+        return settings.get("hooks", {}).get("PostToolUse", [])
 
-    def test_a_rollback_deletes_the_secret_tables(self):
-        self.write(".claude/settings.json", '{"model": "sonnet"}\n')
-        code, out = self.run_cli("--mode", "combine", "--profile", "minimal")
-        self.assertEqual(code, 0)
-        table = self.write(".claude/claude-crew/secrets/s1.json", '{"values": {}}')
-        leftover = self.write(".claude/claude-crew/secrets/s2.out", "raw output")
-        code, _ = self.restore_cli(out["backup"])
-        self.assertEqual(code, 0)
-        self.assertEqual((table.exists(), leftover.exists()), (False, False))
-
-    def test_secret_redaction_is_registered_once_with_the_shell_prefix(self):
-        self.run_cli("--profile", "minimal", scope="global")
-        self.run_cli("--profile", "minimal", scope="global")
-        settings = json.loads((self.home / ".claude/settings.json").read_text())
-        for event, verb in (("PreToolUse", "pre"), ("PostToolUse", "post"), ("UserPromptSubmit", "prompt"),
-                            ("SessionEnd", "end")):
-            [hook] = [h for e in settings["hooks"][event] for h in e["hooks"] if "redact.py" in h["command"]]
-            self.assertTrue(hook["command"].startswith("test ! -f "), hook)
-            self.assertTrue(hook["command"].endswith(f'redact.py" {verb}'), hook)
-            self.assertEqual(hook["onFailure"], "block")
-        prefix = settings["env"]["CLAUDE_CODE_SHELL_PREFIX"]
-        self.assertEqual(prefix.count(" -"), 1, prefix)  # Claude Code splits the prefix there
-        self.assertTrue((self.home / ".claude/claude-crew/redact.py").is_file())
+    def test_the_0_5_1_shell_prefix_and_its_hooks_are_removed(self):
+        old = {"hooks": [{"type": "command", "command": "python3 x/claude-crew/redact.py prompt"}]}
+        self.write(".claude/settings.json", json.dumps({"env": {"CLAUDE_CODE_SHELL_PREFIX": "sh redact.py", "KEEP": "1"},
+                                                        "hooks": {"UserPromptSubmit": [old], "SessionEnd": [old]}}),
+                   root=self.home)
+        self.run_cli("--mode", "combine", "--profile", "minimal", scope="global")
+        text = (self.home / ".claude/settings.json").read_text()
+        self.assertNotIn("redact.py", text)
+        self.assertEqual(json.loads(text)["env"].get("CLAUDE_CODE_SHELL_PREFIX"), None)
+        self.assertEqual(json.loads(text)["env"]["KEEP"], "1")
 
     def test_registered_once_never_blocking_and_shipped(self):
         code, _ = self.run_cli("--profile", "minimal")
@@ -1543,7 +1529,7 @@ class AgentWatchStopHook(Base):
         self.run_cli("--mode", "replace")
         self.assertEqual(len(self.stops()), 1)  # a rerun does not add a second entry
         hooks = json.loads((self.proj / ".claude/settings.json").read_text())["hooks"]
-        self.assertEqual([e["matcher"] for e in hooks["PostToolUse"]], ["Agent|Task", "*"])  # reminder, redaction
+        self.assertEqual([e["matcher"] for e in hooks["PostToolUse"]], ["Agent|Task"])  # the reminder hook is separate
 
     def test_registered_once_in_a_global_install_with_an_absolute_interpreter(self):
         self.run_cli("--profile", "minimal", scope="global")
