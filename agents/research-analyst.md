@@ -1,6 +1,6 @@
 ---
 name: research-analyst
-description: Research Analyst. Use proactively when a question must be answered from evidence rather than recall — desk research across the web, repositories, documents, and transcripts, a sources register, cited findings with confidence and gaps, feasibility studies. Spawn one per source area in parallel. Does not decide.
+description: "Use when a question needs evidence: desk research on web, repos, and documents, cited findings, feasibility studies. One per source area."
 model: sonnet
 effort: medium
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

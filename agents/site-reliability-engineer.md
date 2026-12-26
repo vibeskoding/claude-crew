@@ -1,6 +1,6 @@
 ---
 name: site-reliability-engineer
-description: Site Reliability Engineer. Use proactively to define SLIs, SLOs, and error budgets, design burn-rate alerts and SLO-based deploy gates, plan resilience experiments and game days, and reduce toil. Never changes production alerting or injects failure outside an authorised window.
+description: Use to define SLIs, SLOs, and error budgets, design burn-rate alerts and deploy gates, plan resilience experiments, and reduce toil.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

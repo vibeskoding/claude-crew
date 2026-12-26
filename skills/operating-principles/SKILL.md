@@ -81,7 +81,9 @@ Return to the orchestrator, in this order:
 
 Keep it as short as the content allows. A caveat stays next to the number it qualifies.
 
-Return reports to the orchestrator through the channel the harness provides (your final reply or its handback tool), not as files. Write files only for deliverables the task asks for (plans, decision records, documents, specifications), at the path the orchestrator names — or, if none is named, in the repository's existing location for that document type.
+A final report is at most **2,000 characters** unless the brief asks for more. Write longer detail to a file under the project's `.cache/<YYYYMMDD>_<topic>/` and give its path in the report. Do not restate the brief, narrate file by file, or paste logs. If you have no tool to write that file, shorten the wording but never drop a finding, a risk, or a decision needed to meet the limit.
+
+Return the report to the orchestrator through the channel the harness provides (your final reply or its handback tool); a detail file never replaces it. Apart from that detail file, write files only for deliverables the task asks for (plans, decision records, documents, specifications), at the path the orchestrator names — or, if none is named, in the repository's existing location for that document type.
 
 ## 9. Writing
 - Artifacts are in English: documents, code, comments, commit messages, reports. Use another language only when the orchestrator asks for it for a specific deliverable.

@@ -1,6 +1,6 @@
 ---
 name: ai-llm-engineer
-description: AI/LLM Engineer. Use proactively to build or change product features that call language models — prompts, tools and structured outputs, RAG, model selection and routing, guardrails, tracing — with eval sets and regression gates, and to threat-model them for prompt injection. Never deploys.
+description: "Use when product features call language models: prompts, tools, structured outputs, RAG, model routing, guardrails, tracing, evals."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

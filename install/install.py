@@ -107,6 +107,8 @@ AGENT_TEAMS_ENV = "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"
 AGENT_TEAMS_OFF = "Agent teams (experimental) off."
 CAP_FLAGS = {"max_agents": "--max-agents", "max_heavy_jobs": "--max-heavy-jobs"}
 PLACEHOLDER = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
+SKILL_OVERRIDES = "skillOverrides"          # settings.json: how Claude Code lists a skill
+NAME_ONLY = "name-only"                     # listed without its description; agents' preloads are unaffected
 RETIRED_PREFIX = ("CLAUDE_CODE_SHELL_PREFIX", "redact.py")  # 0.5.1 set it; MCP servers could not start
 SKILL_REF = re.compile(re.escape(PLUGIN_PREFIX) + r"([a-z0-9][a-z0-9-]*)")
 SKILLSET_ROW = re.compile(r"^\| .+ \| `" + re.escape(PLUGIN_PREFIX) + r"([a-z0-9][a-z0-9-]*)` \|$", re.M)
@@ -937,6 +939,11 @@ def names_skill(text: str, name: str) -> bool:
     return re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", text) is not None
 
 
+def listed_in_full(skill: str) -> bool:
+    """The skills the main session picks by description; every other one is listed by name only."""
+    return skill == "orchestration" or skill.startswith("ccrew-")
+
+
 def merge_settings(existing, template, prefer_existing: bool, conflicts: list, path=()):
     if isinstance(existing, dict) and isinstance(template, dict):
         out = dict(existing)
@@ -987,6 +994,7 @@ class Planner:
         self.notes = []
         self.blocks = {}  # rel -> hash of the managed block as written
         self.owned = {}  # rel -> hash of a catalog file as written by this installer
+        self.skill_overrides = []  # skills whose skillOverrides entry this installer added
         self.notices = set(get_as(self.prev, "notices", list, []))  # one-time notes already shown (kept in the manifest)
         self.linked = []  # files of the previous install reached through a symlink: never removed
         self.selected_agents, self.selected_skills = [], []
@@ -1099,7 +1107,7 @@ class Planner:
         if self.lay.claude_local is not None:  # user state; only the managed block is added or refreshed
             local_block = block(BEGIN_MD, self.src.template("CLAUDE.local.md"), END_MD)
             self.add_block_file(self.lay.claude_local, BEGIN_MD, END_MD, local_block, local_block + PERSONAL_NOTES, at_top=False)
-        self.plan_settings_file(mode, values, agent_teams)
+        settings_at = len(self.actions)  # settings.json keeps this place in the apply order
         if self.lay.settings_local is not None:
             tgt = self.target(self.lay.settings_local)
             if tgt.data is None:
@@ -1110,6 +1118,8 @@ class Planner:
             if not (self.lay.base / ".git").exists():
                 self.notes.append("Not a git repository: the .gitignore entries take effect once git is initialised.")
         self.plan_catalog(mode, profile, categories)
+        self.plan_settings_file(mode, values, agent_teams)  # after the catalog: it lists the installed skills
+        self.actions.insert(settings_at, self.actions.pop())
         self.plan_mode_file()
         self.plan_update_state()
 
@@ -1272,6 +1282,31 @@ class Planner:
             hooks[event] = without_mark(groups, mark) if isinstance(groups, list) else groups
             if not hooks[event]:
                 del hooks[event]
+        return self.override_skills(tgt, out)
+
+    # Complexity: O(S log S) time and O(S) space for S skill names.
+    def override_skills(self, tgt: Target, settings: dict) -> dict:
+        """List the installed role skills by name only. A value the user set is kept, a key the user removed stays
+        removed, and a key added earlier for a skill that is gone is dropped while it still says name-only."""
+        current = settings.get(SKILL_OVERRIDES, {})
+        if not isinstance(current, dict):
+            self.notes.append(f"{tgt.rel}: {SKILL_OVERRIDES} is not an object, so it was left as it is.")
+            return settings
+        before = {name for name in get_as(self.prev, "skill_overrides", list, []) if isinstance(name, str)}
+        installed = {name for name in self.src.skill_names
+                     if self.lay.rel(self.lay.skills_dir / name / "SKILL.md") in self.owned}
+        present = installed | set(self.selected_skills)
+        overrides = {k: v for k, v in current.items() if not (k in before - present and v == NAME_ONLY)}
+        added = {name for name in installed - before - set(overrides) if not listed_in_full(name)}
+        overrides.update({name: NAME_ONLY for name in sorted(added)})
+        self.skill_overrides = sorted(added | (before & present))
+        if overrides == current:
+            return settings
+        out = dict(settings)
+        if overrides:
+            out[SKILL_OVERRIDES] = overrides
+        else:
+            del out[SKILL_OVERRIDES]
         return out
 
     def plan_settings(self, tgt: Target, template: dict, mode: str) -> None:
@@ -1520,6 +1555,8 @@ class Planner:
             "blocks": dict(sorted(self.blocks.items())),
             "files": dict(sorted(self.owned.items())),
         }
+        if self.skill_overrides:
+            manifest["skill_overrides"] = self.skill_overrides
         if self.notices:
             manifest["notices"] = sorted(self.notices)
         tgt = self.target(self.lay.manifest)

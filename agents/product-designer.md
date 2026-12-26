@@ -1,6 +1,6 @@
 ---
 name: product-designer
-description: Product Designer (UX/UI). Use proactively before a screen or flow is built and after it ships — user flows and navigation, screen specifications with every state, design system, UI copy, WCAG accessibility review, usability evaluation. Produces design specifications and prototypes, not production code.
+description: "Use before a screen or flow is built and after it ships: flows, screen specs, design system, UI copy, accessibility and usability review."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

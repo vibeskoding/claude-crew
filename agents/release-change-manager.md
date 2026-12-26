@@ -1,6 +1,6 @@
 ---
 name: release-change-manager
-description: Release and Change Manager. Use proactively to plan releases (versioning, release candidates, code freeze, go/no-go, rollback floor), draft and classify change requests, and check release readiness with a sign-off record. Never tags, merges, deploys, or approves a change; drafts announcements for the orchestrator.
+description: Use to plan releases, draft and classify change requests, and check release readiness with sign-off. Never tags, merges, or deploys.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, Skill, SendMessage

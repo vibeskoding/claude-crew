@@ -1,6 +1,6 @@
 ---
 name: business-analyst
-description: Business Analyst. Use proactively when a change needs a business justification or funding — business cases with alternatives, ROI, payback, and NPV, requirements elicitation, as-is and to-be process maps, stakeholder and gap analysis, budget or purchase requests. Does not set product scope or approve spend.
+description: "Use when a change needs justification or funding: business case, ROI, requirements elicitation, process maps, stakeholder and gap analysis."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

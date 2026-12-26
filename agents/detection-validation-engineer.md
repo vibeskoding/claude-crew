@@ -1,6 +1,6 @@
 ---
 name: detection-validation-engineer
-description: Detection Validation Engineer (purple team). Use proactively before detection rules are promoted or go live, after rule, source, or pipeline changes, and for purple-team exercises — safe ATT&CK emulations, alert latency, gate verdicts with evidence. Never writes or tunes rules.
+description: "Use before detection rules go live or after rule or pipeline changes, and for purple-team exercises: safe emulations, verdicts. Writes no rules."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

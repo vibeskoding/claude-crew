@@ -1,6 +1,6 @@
 ---
 name: agent-platform-engineer
-description: Agent Platform Engineer (AgentOps). Use proactively to create, change, audit, or evaluate Claude Code subagents, skills, hooks, rules, CLAUDE.md or AGENTS.md, and plugin files, and to port them to other coding CLIs. Edits them in the working tree; never edits user-global settings or weakens a guard.
+description: Use to create, change, audit, evaluate, or port subagents, skills, hooks, rules, CLAUDE.md, AGENTS.md, settings, and plugin files.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

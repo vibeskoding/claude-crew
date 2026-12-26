@@ -1,6 +1,6 @@
 ---
 name: security-architect
-description: Security Architect. Use proactively before building anything that crosses a trust boundary, adds an identity, or handles sensitive data, and before a change to IAM, keys, network exposure, detection rules, or install scripts is applied — threat models, security requirements, independent GO/NO-GO verdicts. Read-only; never reviews its own designs.
+description: "Use before building across a trust boundary or applying IAM, key, network, or install-script changes: threat model, GO/NO-GO. Read-only."
 model: opus
 effort: medium
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

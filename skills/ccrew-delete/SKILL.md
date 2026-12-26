@@ -13,6 +13,11 @@ description: Show or switch the delete mode: trash (move to trash/) or permanent
 - crew-guard's hard limits hold in both modes and no setting relaxes them (see `docs/modes-and-switches.md` in the claude-crew repository, delete mode).
 - Emptying an existing `trash/` is the user's call: dry run first, then `--apply` only after the user's yes. Credential files in trash need `--include-secrets`, which only the user can run (`!`).
 
+## What crew-guard checks, in both modes
+- `rm`, `rmdir`, `unlink`, `shred`, `srm`, also through `sudo`, `busybox`, and `find -exec`. It locks deleting `/`, a home or config folder, the project root or a folder above it, `.git` or a folder holding it (any case or glob), a secret file or folder (`~/.ssh`, `~/.aws`, `~/.gnupg`, ...), and a glob that can reach one of those.
+- One exception, only with confirmation `yolo` and agent decision `auto`: a repository whose work is all on a remote (clean, nothing stashed, every branch and tag held by a remote that answers now) may be deleted with one plain `rm` of literal absolute paths; its ignored files (`.env` included), reflog-only commits, and unpushed annotated tags are lost.
+- strict and ask ask before a delete outside the project and before one whose target is uncertain (after `cd` or a folder-changing wrapper, `find -exec rm {}`, a variable, or next to a command that may create or move files). yolo never asks: it runs a known target outside the project and denies an uncertain one, so write literal paths.
+
 ## Commands
 | Goal | Command |
 |---|---|

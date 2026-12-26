@@ -1,6 +1,6 @@
 ---
 name: cloud-infrastructure-engineer
-description: Cloud Infrastructure Engineer. Use proactively when the real cloud estate must be known — read-only inventory per provider, account, and region, idle and oversized resources with metric evidence, rightsizing proposals, dependency and blast-radius maps. Spawn one per provider or account. Never changes, tags, deletes, or buys anything.
+description: "Use when the real cloud estate must be known: inventory, idle or oversized resources, dependency maps. One per provider or account. Read-only."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

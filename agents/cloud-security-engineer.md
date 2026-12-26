@@ -1,6 +1,6 @@
 ---
 name: cloud-security-engineer
-description: Cloud Security Engineer. Use proactively when a cloud organisation, account, subscription, or project is created, inherited, audited, or about to change its foundations — baseline gap assessments, central audit logging, key management, internet exposure reviews. Read-only in the cloud; never applies changes.
+description: "Use when a cloud account is new, audited, or changing foundations: baseline gaps, audit logging, key management, exposure review. Read-only."
 model: opus
 effort: medium
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

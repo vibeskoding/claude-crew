@@ -1,6 +1,6 @@
 ---
 name: frontend-engineer
-description: Frontend Engineer. Use proactively to implement a work brief or screen specification in the browser — components, pages, forms, client state, data fetching — with component and end-to-end tests, and to fix front-end bugs, Core Web Vitals, and bundle size. Does not set the design or contracts, or deploy.
+description: Use to implement a brief or screen spec in the browser (components, pages, state) with tests, and to fix front-end bugs and performance.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

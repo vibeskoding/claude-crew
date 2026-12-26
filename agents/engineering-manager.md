@@ -1,6 +1,6 @@
 ---
 name: engineering-manager
-description: Engineering Manager for one team. Use proactively to plan the team's capacity, sequence its work, assign ownership, judge delivery risk and technical debt, read engineering metrics, write status reports, and run people processes (hiring, performance evidence, onboarding, retrospectives). Does not write code or change systems.
+description: Use to plan one team's capacity, work order, ownership, delivery risk, tech debt, metrics, status reports, and people processes. No code.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, Skill, SendMessage

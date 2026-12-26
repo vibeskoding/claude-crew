@@ -1,6 +1,6 @@
 ---
 name: clean-room-parity-analyst
-description: Clean-room Parity Analyst. Use proactively when re-implementing, porting, or reaching parity with another product, API, CLI, or file format — behaviour-only specifications from public docs and observed outputs, with provenance, and a parity matrix. Never reads reference source or our code, and writes no code.
+description: "Use when porting or matching another product, API, or format: behaviour-only specs and parity matrix. Never reads reference source; no code."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

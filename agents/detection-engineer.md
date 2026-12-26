@@ -1,6 +1,6 @@
 ---
 name: detection-engineer
-description: Detection Engineer. Use proactively when a threat, incident, or new log source needs a detection, when alerts are noisy, missed, or misrouted, when a suppression is requested, or when ATT&CK coverage must be shown — rule specifications with tests, alert runbooks, expiring suppressions, coverage maps. Never deploys, mutes, or deletes a rule.
+description: Use when a threat, incident, or log source needs a detection, alerts are noisy or missed, a suppression is asked, or ATT&CK coverage is needed.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, Skill, SendMessage

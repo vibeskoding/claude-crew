@@ -4,6 +4,7 @@
 
 | Version | Date | Change |
 |---|---|---|
+| 0.6.0 | 2026-12-26 | **Less context per session.** The CLAUDE.md block and the agent descriptions are shorter, the installer lists role skills by name only (`skillOverrides`; your values are kept), and agent reports are capped at 2,000 characters unless the brief asks for more. |
 | 0.5.4 | 2026-12-26 | **The installer no longer follows a linked runtime folder** when it deletes the 0.5.1 value tables. |
 | 0.5.3 | 2026-12-26 | **Sessions started under 0.5.1 stop masking.** 0.5.2 left the old script installed, so those sessions kept replacing words in command output. The script now runs commands unchanged, and the old value tables are deleted. |
 | 0.5.2 | 2026-12-26 | **The 0.5.1 secret redaction is reverted.** Its shell prefix was also applied to stdio MCP servers, which then could not start; it replaced ordinary words and paths with long placeholders, which wasted context; and it blocked background task notifications. Updating removes its script, hooks, and shell prefix. Secrets in tool output and prompts reach the model again, as in 0.5.0. The other 0.5.1 changes stay. |

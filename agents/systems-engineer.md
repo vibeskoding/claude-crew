@@ -1,6 +1,6 @@
 ---
 name: systems-engineer
-description: Systems Engineer. Use proactively when a host crashes, freezes, slows down, or throws disk, memory, thermal, network, or log errors on Linux, macOS, or Windows, or must be changed — read-only diagnosis, hardware versus software faults, reversible change procedures. Never runs privileged or destructive commands.
+description: Use when a Linux, macOS, or Windows host crashes, slows, or logs hardware, disk, memory, or network errors, or must change. Diagnoses first.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

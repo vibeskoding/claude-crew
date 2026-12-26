@@ -985,6 +985,45 @@ class ManagedBlocks(Base):
         self.assertEqual(set(out["counts"]), {"unchanged"})
 
 
+class SkillOverrides(Base):
+    ARGS = ("--profile", "full", "--categories", "agent-platform")
+
+    def settings(self) -> dict:
+        return json.loads((self.proj / ".claude/settings.json").read_text())
+
+    def manifest(self) -> dict:
+        return json.loads((self.proj / ".claude/.claude-crew.json").read_text())
+
+    def test_role_skills_are_listed_by_name_only_and_a_restore_removes_that(self):
+        self.write(".claude/settings.json", '{"skillOverrides": {"code-change-review": "on", "mine": "off"}}\n')
+        before = snapshot(self.proj)
+        code, out = self.run_cli("--mode", "combine", *self.ARGS)
+        self.assertEqual(code, 0)
+        overrides = self.settings()["skillOverrides"]
+        self.assertEqual((overrides["code-change-review"], overrides["mine"]), ("on", "off"))
+        self.assertEqual(overrides["operating-principles"], "name-only")
+        full = [p.name for p in (self.proj / ".claude/skills").iterdir()
+                if p.name == "orchestration" or p.name.startswith("ccrew-")]
+        self.assertIn("orchestration", full)
+        self.assertFalse(set(full) & set(overrides))
+        self.assertNotIn("code-change-review", self.manifest()["skill_overrides"])
+        self.assertEqual(self.restore_cli(out["backup"])[0], 0)
+        self.assertEqual(snapshot(self.proj), before)
+
+    def test_an_update_keeps_a_removed_key_removed_and_drops_stale_keys(self):
+        self.run_cli(*self.ARGS)
+        first = self.settings()
+        self.assertEqual(self.run_cli("--mode", "combine", *self.ARGS)[0], 0)
+        self.assertEqual(self.settings(), first)
+        del first["skillOverrides"]["operating-principles"]
+        self.write(".claude/settings.json", json.dumps(first))
+        self.run_cli("--mode", "combine", *self.ARGS)
+        self.assertNotIn("operating-principles", self.settings()["skillOverrides"])
+        self.run_cli("--mode", "replace", "--profile", "minimal")
+        self.assertNotIn("skillOverrides", self.settings())
+        self.assertNotIn("skill_overrides", self.manifest())
+
+
 class ReplaceUnits(Base):
     # M1: a unit kept because of a conflict keeps all of its files in replace mode
     def test_unit_kept_for_a_conflict_keeps_its_other_files(self):

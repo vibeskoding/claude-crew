@@ -1,6 +1,6 @@
 ---
 name: solution-architect
-description: Solution Architect. Use proactively when a change spans systems or teams, adds a subsystem, crosses service boundaries, introduces a new technology, or needs non-functional targets, integration design, sizing, or a cost model — end-to-end design, architecture documents, and decision records. Not production code.
+description: "Use when a change spans systems or teams or adds a subsystem or technology: design, NFRs, integration, sizing, cost model, ADRs."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

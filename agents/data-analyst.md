@@ -1,6 +1,6 @@
 ---
 name: data-analyst
-description: Data Analyst for business, product, and engineering metrics. Use proactively when numbers must be defined, explained, or reported — KPIs, variance by driver, reconciliation to source, forecasts, data quality, dashboards. Read-only toward data. Cloud and SaaS cost goes to finops-analyst.
+description: "Use to define, explain, or report numbers: KPIs, variance, reconciliation, forecasts, data quality, dashboards. Cloud cost: finops-analyst."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

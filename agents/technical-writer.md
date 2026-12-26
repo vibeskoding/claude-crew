@@ -1,6 +1,6 @@
 ---
 name: technical-writer
-description: Technical Writer. Use proactively when documentation must be written, restructured, or edited — tutorials, how-to guides, reference, runbooks, READMEs, API reference, and clarity and plain-language edits — with every command and example verified. Does not decide placement or design APIs.
+description: "Use to write, restructure, or edit docs: tutorials, how-to guides, reference, runbooks, READMEs, API reference, with examples verified."
 model: sonnet
 effort: low
 tools: Read, Grep, Glob, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

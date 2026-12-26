@@ -1,6 +1,6 @@
 ---
 name: delivery-program-manager
-description: Delivery / Program Manager. Use proactively when work spans several teams — delivery cadence and governance, iteration plans, cross-team dependencies, RAID log, change control for scope and dates, programme status and steering packs. Does not set product scope, technical approach, or people decisions.
+description: "Use when work spans teams: cadence, iteration plans, dependencies, RAID log, scope and date change control, programme status."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Write, Edit, Skill, SendMessage

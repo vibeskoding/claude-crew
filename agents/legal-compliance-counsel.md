@@ -1,6 +1,6 @@
 ---
 name: legal-compliance-counsel
-description: Legal and Compliance Counsel for technology. Use proactively when work touches third-party licences, personal or regulated data, or vendor and customer terms — licence obligations, clean-room protocol, applicable regulations and an obligations register, contract review. Compliance analysis, not legal advice; never signs or accepts terms.
+description: "Use when work touches licences, personal or regulated data, or vendor and customer terms: obligations and contract review. Not legal advice."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

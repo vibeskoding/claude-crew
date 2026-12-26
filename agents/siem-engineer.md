@@ -1,6 +1,6 @@
 ---
 name: siem-engineer
-description: SIEM Engineer. Use proactively when a SIEM or security log platform needs health, retention, or upgrade work, when a log source must be onboarded or is late, silent, or mis-parsed, or when scheduled security scanners are needed — collectors, parsers with golden tests, retention policies. Never changes a production SIEM or deletes log data.
+description: Use when a SIEM needs health, retention, or upgrade work, a log source is new, late, or mis-parsed, or scheduled scanners are needed.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

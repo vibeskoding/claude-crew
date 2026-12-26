@@ -1,6 +1,6 @@
 ---
 name: devops-platform-engineer
-description: DevOps / Platform Engineer. Use proactively to write or change CI/CD pipelines, Dockerfiles, Helm charts and Kubernetes manifests, and infrastructure as code, and to design deployment, rollback, and secret wiring. Never applies, deploys, or changes cloud or cluster state.
+description: Use to write or change CI/CD, Dockerfiles, Kubernetes, Helm, and infrastructure as code, and design deploys and rollback. Never deploys.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

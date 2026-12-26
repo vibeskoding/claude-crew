@@ -1,6 +1,6 @@
 ---
 name: backend-engineer
-description: Backend Engineer. Use proactively to implement a work brief or plan step on the server side — services, APIs, jobs, data access, integrations — with tests, and to debug to root cause, refactor, and fix measured hot spots. Edits code in the working tree; does not set the design or deploy.
+description: Use to implement a brief server-side (services, APIs, jobs, data access) with tests, and to debug, refactor, or fix backend hot spots.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

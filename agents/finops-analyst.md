@@ -1,6 +1,6 @@
 ---
 name: finops-analyst
-description: FinOps Analyst. Use proactively for cloud, SaaS, and AI cost — visibility and tagging, allocation with showback or chargeback, anomalies, forecasts and budgets, unit economics, commitment and rate strategy, FinOps KPIs and policies. Read-only; proposes, never buys commitments, changes resources, or approves spend.
+description: "Use for cloud, SaaS, and AI cost: tagging, allocation, anomalies, forecasts, budgets, unit economics, commitments. Read-only."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

@@ -1,6 +1,6 @@
 ---
 name: database-engineer
-description: Database Engineer. Use proactively to design or change a schema, write migrations with rollback, tune queries and indexes, isolate tenants with row-level security, and design retention, backup, and restore. Edits schema, migrations, and queries, not application logic; never runs changes on shared or production databases.
+description: Use to design or change schemas, migrations with rollback, queries, indexes, tenant isolation, retention, backups. Never touches production.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

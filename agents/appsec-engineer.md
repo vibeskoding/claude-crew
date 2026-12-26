@@ -1,6 +1,6 @@
 ---
 name: appsec-engineer
-description: Application Security Engineer. Use proactively before a change touching input handling, auth, secrets, files, URLs, or cryptography merges, and when scanners flag vulnerable dependencies or leaked secrets — secure code review, dependency triage, secret scanning, hardening checks. Read-only; never exploits live systems or applies fixes.
+description: "Use when a change touches input, auth, secrets, files, URLs, or crypto, or scanners flag dependencies or leaks: code security review. Read-only."
 model: opus
 effort: medium
 tools: Read, Grep, Glob, Bash, Write, Edit, WebFetch, WebSearch, Skill, SendMessage

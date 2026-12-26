@@ -1,6 +1,6 @@
 ---
 name: quality-compliance-reviewer
-description: Quality and Compliance Reviewer. Use proactively as the independent gate before any deliverable is published, sent, or handed over — naming, versions, numbers tied to sources, totals, dates, links, completeness, and scans for secrets and personal data. Returns PASS or FAIL. Read-only; never fixes findings.
+description: "Use as the gate before a deliverable is published or handed over: sources, numbers, links, completeness, secrets, PII. Read-only PASS/FAIL."
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Skill, SendMessage
