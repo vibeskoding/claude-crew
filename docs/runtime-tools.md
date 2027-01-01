@@ -222,10 +222,10 @@ ccrew todo every                                 # the interval in effect
 ccrew todo every 30s --local                     # store it: 30s, 5m, 45 (seconds), on (1m), off
 ccrew todo view band --global                    # store the view: band or table
 ccrew todo note off --global                     # the sentence: on or off; without a value, show it (--json too)
-ccrew todo settings --json                       # for the panel: {"every": 60, "note": true}
+ccrew todo settings --json                       # for the panel: {"every": 60, "sentence": true, "shared": false}
 ```
 
-`settings` works without a list; `every` is 0 when updates are off or the crew is off for the project or session. Claude writes the list itself; you only need `ccrew todo` and its settings `every`, `view`, and `note`. Without the shim, run `python3 <config>/claude-crew/todo.py` (a project install: `.claude/claude-crew/todo.py`). The session is `--session ID`, else `CLAUDE_CODE_SESSION_ID`. An estimate is a whole number with `s`, `m`, or `h`, at most 24h. Exit codes: 0 ok, 1 a file cannot be read or written, 2 a wrong argument.
+`settings` works without a list; `every` is 0 when updates are off or the crew is off for the project or session. `shared` is true where Claude is asked to write the sentence too. Claude writes the list itself; you only need `ccrew todo` and its settings `every`, `view`, and `note`. Without the shim, run `python3 <config>/claude-crew/todo.py` (a project install: `.claude/claude-crew/todo.py`). The session is `--session ID`, else `CLAUDE_CODE_SESSION_ID`. An estimate is a whole number with `s`, `m`, or `h`, at most 24h. Exit codes: 0 ok, 1 a file cannot be read or written, 2 a wrong argument.
 
 **Steps run together.** A step starts at once unless it names what it waits for, with `after` and step numbers. It starts by itself when each of those is done or dropped. `done` without a number is refused (exit 2) when several steps run, and `done N` on a waiting step is refused too and prints the list. If a running step is given an open dependency, it goes back to waiting and its time back to zero.
 
@@ -249,26 +249,34 @@ A new step takes the number of its place and the later steps move up by one; wha
 
 | Place | When |
 |---|---|
-| A panel above the prompt (global install, Claude Code 2.1.287 or later): the main place | Redrawn when a turn starts or ends, after a tool call, and every minute or interval, whichever is shorter |
+| The list: a panel above the prompt (global install, Claude Code 2.1.287 or later), the main place | Redrawn when a turn starts or ends, after a tool call, and every minute or interval, whichever is shorter |
+| One sentence in the chat on what Claude is doing | 15 seconds after the start, then once per interval while Claude works |
 | The status line (global install without the panel) | The fallback: redrawn at least once per interval. Never both |
 | The status line, one line (panel hidden with `ctrl+x ctrl+a` or a click) | A one-line summary of the list |
 | A block in the chat (a project install only) | When the list is new, when every step is done, and when the interval has passed, after a batch of tool calls |
 | The end of Claude's answer (a project install only) | When a turn ends with steps still open |
 
-Where the panel or the status line shows the list, nothing about it goes into the chat: no block at the start or the end, and Claude does not repeat the list in its answers.
+Where the panel or the status line shows the list, the list does not go into the chat: no block at the start or the end, and Claude does not repeat the list in its answers.
 
 The panel is a mod, installed as the plugin `ccrew-progress`. A mod runs inside Claude Code with your permissions; this one runs `todo.py` (`rows` and `settings`), draws what `rows` prints (nothing when that is empty or fails), and asks the small model for the sentence. It gives way to a survey prompt. `ccrew doctor` warns when updates are on and neither the panel nor the status line is set up.
 
-**The sentence.** While Claude or one of its background agents works, the panel shows one sentence on what is happening right now, in your language, tagged `ccrew`: the first after 15 seconds, then a fresh one every interval. The small `haiku` model writes it, not the main model.
+**The sentence.** While Claude works, one sentence in the chat says what is happening right now, in your language: the first after 15 seconds, then a fresh one every interval. The panel holds only the list. Who writes it depends on where you read:
 
-| | |
+| Where | Written by |
 |---|---|
-| Sent to the model | A short digest: your last request, the running steps, Claude's last message, the last few tool calls (their description, or the start of the command or path), and what the running agents do, with detected secrets masked. Detection can miss a secret |
-| Where it goes | The same provider and account as the session |
-| Cost | One short request per interval (at most 120 tokens out), none when nothing new happened; counted in the session's usage |
-| Turn it off | `ccrew todo note off --global` (or `--local`): no sentence and no model call; the list stays |
+| A background session, an editor or app, a project install, or an older CLI without the panel | Claude, as normal text, when a hook asks for it after a batch of tool calls |
+| The same background session while one command runs long or background agents work on | The small `haiku` model, as one line that starts with `ccrew-progress:` (global install with the panel) |
+| A terminal session with the panel | The small `haiku` model, always: the focus view hides what Claude writes between tool calls, and keeps this line |
 
-Only the panel asks for it, so a project install and a status line without the panel have no sentence.
+The small model's line stays in the session's file and is never sent to the main model. A program that shows the session must draw such lines for you to see them.
+
+| The small model | |
+|---|---|
+| Sent to it | A short digest: your last request, the running steps, Claude's last message, the last few tool calls (their description, or the start of the command or path), and what the running agents do, with detected secrets masked. Detection can miss a secret |
+| Where it goes | The same provider and account as the session |
+| Cost | One short request per interval (at most 120 tokens out), none when nothing new happened or when Claude wrote it; counted in the session's usage. Claude's own sentence costs about 100 tokens per interval |
+
+Turn both off with `ccrew todo note off --global` (or `--local`): no sentence and no model call; the list stays.
 
 In the band view, the panel and the status line show the same rows, grouped as above, at most 6.
 

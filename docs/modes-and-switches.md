@@ -154,7 +154,7 @@ The delivery order stays too: one story or epic at a time.
 This is an instruction to Claude, plus one reminder from [live progress](runtime-tools.md#live-progress) while its updates are on. A hook cannot force it, so Claude can still work one by one. The rule is part of the crew, so [turning the crew off](#crew-switch) drops it.
 
 ## Live progress
-The [live progress list](runtime-tools.md#live-progress) has three settings: how often it updates (`todo_every`; **on, every 1 minute**, by default), its view (`todo_view`, shown as `Progress view`: **`table`** by default, or `band`), and the sentence on what Claude is doing (`todo_note`, shown as `Progress sentence`: **on** by default, or off). The view is set with `ccrew todo view band|table [--local|--global]` and the sentence with `ccrew todo note on|off [--local|--global]`, both with the same scopes and classes as the interval.
+The [live progress list](runtime-tools.md#live-progress) has three settings: how often it updates (`todo_every`; **on, every 1 minute**, by default), its view (`todo_view`, shown as `Progress view`: **`table`** by default, or `band`), and the sentence in the chat on what Claude is doing (`todo_note`, shown as `Progress sentence`: **on** by default, or off). The view is set with `ccrew todo view band|table [--local|--global]` and the sentence with `ccrew todo note on|off [--local|--global]`, both with the same scopes and classes as the interval.
 
 ```text
 ccrew todo every                           # the interval in effect
@@ -169,8 +169,8 @@ ccrew todo note off --global               # no sentence and no model call; the 
 
 - **Values**: `off` (or `0`), `on` (1 minute), or 10 seconds to 1 hour (`30s`, `5m`; a bare number is seconds).
 - **Scopes**: stored like the profile and the delegation threshold, in your own config: `--global` for every project, `--local` for this one; local wins over global over the default. `ccrew status` shows `on, every 1m` or `off`. Only `--global` changes the status line, and only where there is no panel.
-- **Where it shows**: a panel above the prompt with a global install on Claude Code 2.1.287 or later, else the status line; nothing goes into the chat with either. A project install has neither and shows it in the chat. The panel is a mod: it runs inside Claude Code with your permissions, runs `todo.py`, and asks the small model for the sentence. See [where each update appears](runtime-tools.md#live-progress).
-- **The sentence costs usage**: one short request to the small `haiku` model per interval while Claude works, none when nothing new happened. See [the sentence](runtime-tools.md#live-progress) for what is sent.
+- **Where it shows**: a panel above the prompt with a global install on Claude Code 2.1.287 or later, else the status line; the list never goes into the chat with either. One sentence per interval on what Claude is doing goes into the chat. A project install has neither and shows the list in the chat. The panel is a mod: it runs inside Claude Code with your permissions, runs `todo.py`, and asks the small model for the sentence. See [where each update appears](runtime-tools.md#live-progress).
+- **The sentence costs usage**: per interval about 100 tokens when Claude writes it, or one short request to the small `haiku` model; none when nothing new happened. See [the sentence](runtime-tools.md#live-progress) for what is sent.
 - **The same everywhere**: it behaves the same in every confirmation level, agent decision, and profile.
 - **Who can change it**: showing it is read class; storing a value is class change, so Claude runs it freely in yolo, asks you in ask, and is denied in strict, where you type `! ccrew todo every ...`. The installer's allow rule for `ccrew todo` does not skip that check.
 - **Crew off**: while the [crew switch](#crew-switch) is off, live progress is quiet.

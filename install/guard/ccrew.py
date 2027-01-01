@@ -23,7 +23,7 @@
     ccrew todo [set|done|add|drop|eta ...]  live progress: the steps of the current work, the time left, and the end time
     ccrew todo every [30s|5m|on|off --local|--global]   how often it shows (default every 1m)
     ccrew todo view [band|table --local|--global]       how it is drawn (default table)
-    ccrew todo note [on|off --local|--global]           the band's sentence on what Claude is doing (default on)
+    ccrew todo note [on|off --local|--global]           the sentence in the chat on what Claude does (default on)
     ccrew decide [status] [--json]          the decision mode (ask or auto) and the standing approvals
     ccrew decide auto|ask --local|--global  set the decision mode; it never changes what the guard allows
     ccrew decide approve "TEXT" --local|--global   add a standing approval (only you: run it as `! ccrew decide approve ...`)

@@ -11,7 +11,7 @@
     todo.py head "step,left,end,status"         the table's column names in the user's language, also for later lists
     todo.py every [30s|1m|5m|45|on|off --local|--global]        show or set how often the progress is updated
     todo.py view [band|table --local|--global]                  show or set how the progress is drawn
-    todo.py note [on|off --local|--global]                      show or set the band's sentence on what Claude does
+    todo.py note [on|off --local|--global]                      show or set the sentence in the chat on what Claude does
     todo.py prompt | tick | stop               hooks UserPromptSubmit, PostToolBatch, Stop (JSON on stdin), always exit 0
     todo.py line                                the status line (JSON on stdin): the user's own one, then the progress
     todo.py rows [--session ID] [--json] [--max-rows N]         the progress for the band; nothing without a list

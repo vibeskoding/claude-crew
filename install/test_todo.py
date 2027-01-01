@@ -1053,6 +1053,7 @@ class EstimateTests(Sandbox):
 
 class HookTests(Sandbox):
     def test_a_new_list_is_shown_at_once_then_once_per_interval(self):
+        self.ok("note", "off", "--global")
         self.hook("prompt")
         self.ok("set", "a=30m")
         self.assertEqual(self.message(), head(0, 1, left("~30m", "14:30")) + f"\n{RUN} a  ~30m  14:30")
@@ -1066,6 +1067,7 @@ class HookTests(Sandbox):
         self.assertIsNotNone(self.message())
 
     def test_a_replaced_list_and_a_finished_list_are_shown_at_once(self):
+        self.ok("note", "off", "--global")
         self.hook("prompt")
         self.ok("set", "a=1m")
         self.message()
@@ -1124,6 +1126,7 @@ class HookTests(Sandbox):
         self.assertIsNone(self.hook("tick", tool_calls=self.calls("Read")))
 
     def test_a_step_over_twice_its_estimate_is_mentioned_once(self):
+        self.ok("note", "off", "--global")
         self.hook("prompt")
         self.ok("set", *chain("a=1m", "b=1m"))
         self.later(120)
@@ -1677,12 +1680,12 @@ class NoteTests(Sandbox):
         self.assertEqual(self.ok("note"), "Progress sentence: on (default)")
         self.assertEqual(json.loads(self.ok("note", "--json")), {"value": "on", "source": "default"})
         self.ok("set", "a=1m")
-        before = self.state_file.read_text()
+        steps = self.state()["steps"]
         self.assertEqual(self.ok("note", "off", "--local"), "Progress sentence: off, for this project.")
         self.assertIn("This project still uses its own setting: off.", self.ok("note", "on", "--global"))
         self.assertEqual(self.ok("note"), "Progress sentence: off (this project)")
         self.assertEqual(json.loads(self.ok("note", "--json")), {"value": "off", "source": "local"})
-        self.assertEqual(self.state_file.read_text(), before)
+        self.assertEqual((self.state()["steps"], self.state()["note"]), (steps, "off"))
         self.assertFalse((self.cfg / "settings.json").exists())
 
     def test_it_takes_on_or_off_and_a_scope_and_no_session(self):
@@ -1692,6 +1695,81 @@ class NoteTests(Sandbox):
                 self.fails(2, *argv)
         self.assertEqual(self.ok("note"), "Progress sentence: on (default)")
         self.ok("note", "off", "--global", CLAUDE_CODE_SESSION_ID="")
+
+
+class SentenceTests(Sandbox):
+    """The hook asks Claude for a sentence in the chat once per interval."""
+    BAND = {"enabledPlugins": {"ccrew-progress@ccrew": True}}
+    TERMINAL = {"CLAUDE_CODE_ENTRYPOINT": "cli"}
+
+    def asked(self, **event) -> bool:
+        return "an update is due" in (self.context(**event) or "")
+
+    def test_15_seconds_after_the_prompt_then_once_per_interval_with_or_without_a_list(self):
+        for steps in ((), ("a=30m",)):
+            with self.subTest(steps=steps):
+                self.later(600)
+                self.hook("prompt")
+                if steps:
+                    self.ok("set", *steps)
+                self.later(14)
+                self.assertFalse(self.asked())
+                self.later(1)
+                self.assertTrue(self.asked())
+                self.later(59)
+                self.assertFalse(self.asked())
+                self.later(1)
+                self.assertTrue(self.asked())
+
+    def test_prompts_that_come_often_neither_starve_nor_repeat_it(self):
+        for gap in (10, 20):  # a background report every 10 or 20 s starts a prompt of its own
+            with self.subTest(gap=gap):
+                self.later(600)
+                asked = []
+                for _ in range(240 // gap):
+                    self.hook("prompt")
+                    self.later(gap)
+                    asked.append(self.asked())
+                self.assertEqual(asked.count(True), 4)
+
+    def test_the_interval_and_the_switches_count_at_once(self):
+        self.ok("every", "10s", "--local")
+        self.hook("prompt")
+        self.later(15)
+        self.assertTrue(self.asked())
+        self.later(10)
+        self.assertTrue(self.asked())
+        self.ok("note", "off", "--local")
+        self.later(600)
+        self.assertFalse(self.asked())
+        self.ok("note", "on", "--local")
+        self.assertTrue(self.asked())
+        self.ok("every", "off", "--local")
+        self.later(600)
+        self.assertFalse(self.asked())
+
+    def test_never_to_a_subagent(self):
+        self.hook("prompt")
+        self.later(600)
+        self.assertFalse(self.asked(agent_id="a1"))
+
+    def test_in_a_terminal_with_the_panel_its_mod_writes_it_instead(self):
+        job, host = dict(self.TERMINAL, CLAUDE_JOB_DIR=str(self.root)), {"CLAUDE_CODE_ENTRYPOINT": "claude-vscode"}
+        for settings, env, asked in (({}, self.TERMINAL, True), (self.BAND, self.TERMINAL, False), (self.BAND, job, True),
+                                     (self.BAND, host, True), (self.BAND, {}, True)):
+            with self.subTest(settings=settings, env=env):
+                (self.cfg / "settings.json").write_text(json.dumps(settings))
+                self.later(600)
+                self.hook("prompt", env=env)
+                self.later(600)
+                self.assertEqual(self.asked(), asked)
+
+    def test_a_state_from_before_the_update_asks_at_the_next_batch(self):
+        self.hook("prompt")
+        old = {key: value for key, value in self.state().items() if key not in ("note", "asks", "told")}
+        self.state_file.write_text(json.dumps(old))
+        self.assertTrue(self.asked())
+        self.assertFalse(self.asked())
 
 
 class SettingsTests(Sandbox):
@@ -1704,30 +1782,37 @@ class SettingsTests(Sandbox):
         (self.cfg / "claude-crew" / name).write_text(json.dumps({"state": "off"}))
 
     def test_the_defaults_without_a_list_or_a_session(self):
-        self.assertEqual(self.settings(), {"every": 60, "note": True})
-        self.assertEqual(self.settings(CLAUDE_CODE_SESSION_ID=""), {"every": 60, "note": True})
-        self.assertEqual(self.settings("--session", "../x"), {"every": 60, "note": True})
+        self.assertEqual(self.settings(), {"every": 60, "sentence": True, "shared": False})
+        self.assertEqual(self.settings(CLAUDE_CODE_SESSION_ID=""), {"every": 60, "sentence": True, "shared": False})
+        self.assertEqual(self.settings("--session", "../x"), {"every": 60, "sentence": True, "shared": False})
         self.assertFalse(self.cache.exists())
 
     def test_stored_values_and_local_over_global(self):
         self.ok("every", "5m", "--global")
         self.ok("note", "off", "--global")
-        self.assertEqual(self.settings(), {"every": 300, "note": False})
+        self.assertEqual(self.settings(), {"every": 300, "sentence": False, "shared": False})
         self.ok("every", "off", "--local")
         self.ok("note", "on", "--local")
-        self.assertEqual(self.settings(), {"every": 0, "note": True})
+        self.assertEqual(self.settings(), {"every": 0, "sentence": True, "shared": False})
 
     def test_invalid_stored_values_give_the_defaults(self):
         (self.cfg / "claude-crew" / "prefs.json").write_text(json.dumps({"todo_every": 5, "todo_note": False}))
-        self.assertEqual(self.settings(), {"every": 60, "note": True})
+        self.assertEqual(self.settings(), {"every": 60, "sentence": True, "shared": False})
 
     def test_every_is_0_while_the_crew_is_off_for_the_project_or_the_session(self):
         self.switch_off("crewoff-other.json")
         self.assertEqual(self.settings()["every"], 60)
-        self.assertEqual(self.settings("--session", "other"), {"every": 0, "note": True})
+        self.assertEqual(self.settings("--session", "other"), {"every": 0, "sentence": True, "shared": False})
         self.assertEqual(self.settings(CLAUDE_CODE_SESSION_ID="other")["every"], 0)
         self.switch_off("crewoff.json")
-        self.assertEqual(self.settings(), {"every": 0, "note": True})
+        self.assertEqual(self.settings(), {"every": 0, "sentence": True, "shared": False})
+
+    def test_shared_says_whether_claude_is_asked_in_this_session(self):
+        (self.cfg / "settings.json").write_text(json.dumps(SentenceTests.BAND))
+        self.hook("prompt", env=SentenceTests.TERMINAL)
+        self.assertFalse(self.settings()["shared"])
+        self.hook("prompt", env=dict(SentenceTests.TERMINAL, CLAUDE_JOB_DIR="/x"))
+        self.assertTrue(self.settings()["shared"])
 
     def test_an_error_prints_nothing_and_exits_0(self):
         with mock.patch.object(prefs, "resolve", side_effect=RuntimeError("x")):

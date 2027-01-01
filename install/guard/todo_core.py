@@ -61,11 +61,13 @@ LOCK_FILE = "lock"
 LOCK_ATTEMPTS = 200                     # with LOCK_WAIT_S: a caller waits about 2 s for another one, then gives up
 LOCK_WAIT_S = 0.01
 READ_MAX_BYTES = 256 * 1024
+NEW_KEYS = {"note", "asks", "told"}       # since 0.7.3: the state of an older version has none of them
 NUMBER_LIMIT = 1e12                     # a stored number beyond this (or NaN) is a broken file
 MAX_AGE_S = 2 * 24 * 3600
 PRUNE_LIMIT = 200
 STDIN_WAIT_S = 2
 NUDGE_AFTER_BATCHES = 3
+FIRST_SENTENCE_S = 15                   # the first request for a sentence comes this long after the prompt
 SERIAL_BATCHES = 4                      # one-call batches in a row while several steps run: say so
 WORK_TOOLS = ("Edit", "Write", "NotebookEdit", "Agent")
 AGENT_TOOLS = ("Agent", "Task")
@@ -73,6 +75,8 @@ JOINERS = "\u200c\u200d"                # zero-width joiner and non-joiner: part
 PROMPT_EVENT, TICK_EVENT = "UserPromptSubmit", "PostToolBatch"
 STATUS_FILE = "statusline.json"
 BAND_PLUGIN = "ccrew-progress"          # the mod that draws the progress above the prompt
+JOB = "CLAUDE_JOB_DIR"                  # set in a background session
+HOST, TERMINAL = "CLAUDE_CODE_ENTRYPOINT", "cli"  # what Claude Code runs in
 NESTED = "CLAUDE_CREW_TODO_LINE"        # set for the user's own status line, so a wrapper around `line` cannot loop
 FILE_TYPE, REGULAR_FILE = 0o170000, 0o100000
 SHARED_ACCESS = 0o066                   # read or write by group or others
@@ -221,7 +225,7 @@ def new_state() -> dict:
     return {"steps": [], "next": 1, "spent": 0.0, "since": None, "paused": False, "fresh": False, "ended": False,
             "shown": 0.0, "factor": 1.0, "every": DEFAULT_EVERY, "view": TABLE, "off": False, "owner": "", "command": "",
             "surface": False, "nudged": False, "batches": 0, "singles": 0, "fanned": False, "serial_told": False,
-            "head": list(NO_HEAD)}
+            "head": list(NO_HEAD), "note": "on", "asks": True, "told": 0.0}
 
 
 def is_number(value) -> bool:
@@ -323,7 +327,7 @@ def is_own_file(entry) -> bool:
         data = read_json(entry.path)
     except TodoError:
         return False
-    return valid_state(data) and set(new_state()) <= set(data)
+    return valid_state(data) and set(new_state()) - NEW_KEYS <= set(data)
 
 
 def prune(folder: str, at: float) -> None:
@@ -961,11 +965,12 @@ def owner_folder(env: dict, cwd: str) -> str:
 
 def refresh_settings(state: dict, env: dict, cwd: str, session: str, owner: str) -> None:
     """Resolve once what the hooks read from the state: the interval, the view, the crew switch, the owner, the command,
-    and whether the progress already shows outside the chat."""
+    whether the progress already shows outside the chat, and whether the hooks ask Claude for the sentence."""
     prefs, decide = load_modules()
-    settings = prefs.resolve(env, cwd)
+    settings, user = prefs.resolve(env, cwd), user_settings(env)
     state.update(every=settings[SETTING], view=settings[VIEW_SETTING], off=decide.crew_is_off(env, cwd, session),
-                 owner=owner, command=prefs.todo_command(env.get("PATH", "")), surface=has_surface(env))
+                 owner=owner, command=prefs.todo_command(env.get("PATH", "")), surface=surface_in(user),
+                 note=settings[NOTE_SETTING], asks=not band_alone(env, user))
 
 
 # ---------------------------------------------------------------- hooks
@@ -1055,6 +1060,8 @@ def run_prompt(event: dict, env: dict, cwd: str, at: float) -> None:
             clear_list(state)
         resume(state, at)
         refresh_settings(state, env, where, session, owner)
+        if at - state["told"] >= state["every"] + FIRST_SENTENCE_S:  # long overdue: not in the first seconds of a prompt
+            state["told"] = at - state["every"] + FIRST_SENTENCE_S
         state.update(nudged=False, batches=0, serial_told=False, factor=current_factor(folder))
 
     state = update_state(env, session, change, create=True)
@@ -1092,6 +1099,17 @@ def overrun(state: dict, at: float) -> str:
             lines.append(f"claude-crew live progress: step {step['n']} runs over twice its estimate; change it "
                          f"(`{command} eta {step['n']} 10m`) or close it (`{command} done {step['n']}`).")
     return " ".join(lines)
+
+
+def sentence_due(state: dict, at: float) -> str:
+    """Once per interval, where the hooks ask for it: Claude tells the person in the chat what it is doing."""
+    if state["note"] != "on" or not state["asks"] or at - state["told"] < state["every"]:
+        return ""
+    state["told"] = at
+    return ("claude-crew live progress: an update is due. In your next message, before its tool call, write one short, "
+            "natural sentence in the user's language on what you are doing now and why: no list, times, or step counts. "
+            "The user wants these updates and sees them in the chat, also where you otherwise stay quiet between tool "
+            "calls. With no tool call left, just answer.")
 
 
 def fans_out(call: dict) -> bool:
@@ -1144,6 +1162,7 @@ def run_tick(event: dict, env: dict, cwd: str, at: float) -> None:
             context.extend((overrun(state, at), serial_work(state, calls)))
         else:
             context.append(nudge(state, calls))
+        context.append(sentence_due(state, at))
 
     update_state(env, session, change)
     hook_output(TICK_EVENT, " ".join(filter(None, context)), "".join(message))
@@ -1237,14 +1256,19 @@ def surface_in(settings: dict) -> bool:
     return band_present(settings) or runs_todo(settings.get("statusLine"))
 
 
-def has_surface(env: dict) -> bool:
-    """True when a band or a wrapped status line shows the progress, so the chat needs no blocks."""
+def band_alone(env: dict, settings: dict) -> bool:
+    """True where only the band's mod writes the sentence: in a terminal, whose focus view hides what Claude writes between
+    tool calls. A background session is followed through a program that shows it, and other hosts may draw no band."""
+    return band_present(settings) and env.get(HOST) == TERMINAL and not env.get(JOB)
+
+
+def user_settings(env: dict) -> dict:
+    """The user's settings.json, empty when it cannot be read."""
     prefs, decide = load_modules()
     try:
-        settings = decide.load_object(prefs.config_dir(env) / "settings.json")
+        return decide.load_object(prefs.config_dir(env) / "settings.json")
     except decide.DecideError:
-        return False
-    return surface_in(settings)
+        return {}
 
 
 def surface_sync(env: dict, seconds: int) -> str | None:
@@ -1405,13 +1429,15 @@ def run_rows(arguments: list, env: dict, cwd: str) -> None:
 
 
 def run_settings(arguments: list, env: dict, cwd: str) -> None:
-    """What the band asks at each turn start and end, also without a list: {"every", "note"}; `every` is 0 while the
-    updates are off, or the crew is off for this project or session."""
+    """What the band asks at each turn start and end, also without a list: {"every", "sentence", "shared"}. `every` is 0
+    while the updates are off, or the crew is off for this project or session; `shared`: Claude writes sentences too."""
     prefs, decide = load_modules()
     values = parse_arguments(arguments)[2]
     settings = prefs.resolve(env, cwd)
-    off = decide.crew_is_off(env, cwd, values.get("--session") or env.get("CLAUDE_CODE_SESSION_ID"))
-    say(json.dumps({"every": 0 if off else settings[SETTING], "note": settings[NOTE_SETTING] == "on"}))
+    session = values.get("--session") or env.get("CLAUDE_CODE_SESSION_ID")
+    state = read_state(state_path(env, session)) if valid_id(session) else None
+    say(json.dumps({"every": 0 if decide.crew_is_off(env, cwd, session) else settings[SETTING],
+                    "sentence": settings[NOTE_SETTING] == "on", "shared": bool(state and state["asks"])}))
 
 
 def run_line(raw: bytes, env: dict, cwd: str) -> None:
@@ -1628,10 +1654,10 @@ def parse_interval(text: str) -> int:
     return int(number) * UNITS[unit]
 
 
-# verb -> (setting, its key in the state or None, parser of the word, the values it takes)
+# verb -> (setting, its key in the state, parser of the word, the values it takes)
 SETTING_VERBS = {"every": (SETTING, "every", parse_interval, "off or 10s to 60m"),
                  "view": (VIEW_SETTING, "view", str, "band or table"),
-                 "note": (NOTE_SETTING, None, str, "on or off")}
+                 "note": (NOTE_SETTING, "note", str, "on or off")}
 
 
 def store_setting(verb: str, word: str, options: set, session: str | None, env: dict, cwd: str) -> None:
@@ -1649,7 +1675,7 @@ def store_setting(verb: str, word: str, options: set, session: str | None, env: 
     effective = prefs.resolve(env, cwd)[key]
     if effective != value:
         say(f"This project still uses its own setting: {setting.shown(effective)}.")
-    if field and valid_id(session):
+    if valid_id(session):
         update_state(env, session, lambda state: state.update({field: effective}))
     if verb == "every" and scope == "global":
         note = surface_sync(env, value)

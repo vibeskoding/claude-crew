@@ -11,7 +11,7 @@
 `ccrew profile|delegate|delete ...` run the matching subcommand. With no value a subcommand shows the setting.
 The three live progress settings have no subcommand here: `ccrew todo every`, `view`, and `note` (todo.py) are their
 commands. `todo_every` is the seconds between updates (0 = off, default 60), `todo_view` is table (default) or band, and
-`todo_note` is on (default) or off: the band's sentence on what Claude is doing.
+`todo_note` is on (default) or off: the sentence in the chat on what Claude is doing.
 
 Storage. Everything is in the user's global file <config>/claude-crew/prefs.json, never in a project folder (a repository
 can write that): {"profile", "delegate", "delete", "todo_every", "todo_view", "todo_note", "set_at",

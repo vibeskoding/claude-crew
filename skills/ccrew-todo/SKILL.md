@@ -14,7 +14,7 @@ description: Show the live progress list of the current work, set its view, inte
 - Storing a value is a change for crew-guard. In strict confirmation it is denied to Claude: give the user `! ccrew todo every VALUE --local` (or `--global`) to type.
 - The list belongs to the main session. Subagents do not write it.
 - Where a panel or the status line shows the list, do not write it into answers; show it only when the user asks for it. In a project install, which has neither, follow what the session's progress reminders say.
-- The progress sentence (`note`, on by default) is written by the small `haiku` model for the panel, not by you: one short request per interval while Claude works, none when nothing new happened, counted in the session's usage.
+- The progress sentence (`note`, on by default) is one sentence per interval in the chat on what Claude is doing; the panel holds only the list. When a hook says an update is due, write it yourself: one short, natural sentence in the user's language with your next tool call. Where you cannot (a long command, background agents, a terminal with the panel), the small `haiku` model writes it.
 - Pass the four column names (step, left, end, status) in the user's language, the first time and when that language changes: `ccrew todo set --head "Langkah,Sisa,Selesai,Status" "..."`, or `ccrew todo head "..."` for an open list. Step names are in the user's language too.
 - Steps start together unless one names what it waits for (`"Release=4m after 1,2"`, or `ccrew todo after 3 1,2`; `after 3 -` clears it). With several running, `ccrew todo done` needs the step number.
 - Turning updates off does not turn off parallel work, which is always on. It is an instruction to Claude, not something a hook can force.
@@ -62,8 +62,8 @@ For "show": the command's output, unchanged. Neighbouring finished steps come as
 For a change: one line with the setting now in effect and its scope; it applies at once. For the plan-wide roll-up (milestones and programs), use `ccrew-progress`.
 
 ## Pitfalls
-- Promising updates in the chat: with a global install none go there. The list is in the panel above the prompt (a mod, Claude Code 2.1.287 or later), or in the status line on an older CLI; a hidden panel (`ctrl+x ctrl+a` or a click) leaves one line in the status line. A mod runs inside Claude Code with the user's permissions; this one runs `todo.py` and asks the small model for the sentence.
-- Expecting a panel, status line, or sentence from a project install: it has none, only the chat block and the end of the answer.
+- Promising the list in the chat: with a global install only the sentence goes there. The list is in the panel above the prompt (a mod, Claude Code 2.1.287 or later), or in the status line on an older CLI; a hidden panel (`ctrl+x ctrl+a` or a click) leaves one line in the status line. A mod runs inside Claude Code with the user's permissions; this one runs `todo.py` and asks the small model for the sentence.
+- Expecting a panel or status line from a project install: it has none, only the chat block, the sentence, and the end of the answer.
 - Presenting the times as deadlines: the running step's and the whole list's time left and end time are estimates.
 
 ## Quality checklist

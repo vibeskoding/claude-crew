@@ -89,7 +89,7 @@ test('todo.py is run by argument list with the session, the width, and a time li
   const [run] = rowRuns()
   expect(run.argv.slice(0, 2)).toEqual(['python3', '-I'])
   expect(run.argv[2]).toContain('/../../todo.py')
-  expect(run.argv.slice(3)).toEqual(['rows', '--json', '--max-rows', '17', '--session', 'session-1']) // three rows are the sentence's
+  expect(run.argv.slice(3)).toEqual(['rows', '--json', '--max-rows', '20', '--session', 'session-1'])
   expect(run.init.env).toEqual({ COLUMNS: '80' })
   expect(run.init.timeoutMs).toBe(5000)
   expect(runs.all[0].argv.slice(3)).toEqual(['settings', '--json', '--session', 'session-1'])
@@ -244,7 +244,7 @@ test('a new width or height is passed on', async ($, on) => {
   await clock.advance(2000)
   await $.ui.mount(band({ maxRows: 9 }, 120))
   await clock.advance(0)
-  expect(rowRuns().at(-1).argv).toContain('7')
+  expect(rowRuns().at(-1).argv).toContain('9')
 })
 
 test('the end of a session drops its rows', async ($, on) => {

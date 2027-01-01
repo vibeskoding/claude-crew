@@ -1,9 +1,9 @@
-// The panel above the prompt: what `todo.py rows --json` answers, refreshed on its own, under one sentence on what Claude
-// is doing (narrator.js). Hidden by the person, one line of it stays under the prompt.
+// The panel above the prompt: what `todo.py rows --json` answers, refreshed on its own. Hidden by the person, its headline
+// stays under the prompt. What Claude is doing goes into the chat as text, one sentence per interval (narrator.js).
 // The mod holds no estimate logic; `todo.py` (two folders above this plugin) decides what the rows say.
 // One process at a time, at most one refresh per second, and nothing runs before a panel has been drawn.
 
-import { RULES, SENTENCE_CHARS, createNarrator } from './narrator.js'
+import { RULES, createNarrator } from './narrator.js'
 
 const MIN_GAP_MS = 1000
 const LONGEST_PERIOD_S = 60
@@ -11,12 +11,8 @@ const RUN_TIMEOUT_MS = 5000
 const ANSWER_TIMEOUT_MS = 20_000
 const ANSWER_TOKENS = 120
 const INTERPRETERS = ['python3', 'python']
-const TAG = ' ccrew '
 
 const NOTHING = { lines: [], table: '', headline: '', running: [] }
-
-/** The rows that the longest sentence takes. */
-const sentenceRows = columns => Math.ceil((TAG.length + 1 + SENTENCE_CHARS) / columns)
 
 /**
  * `{view, text, line, running}` as the lines drawn as text or the table drawn as Markdown, the headline, and the running
@@ -75,15 +71,18 @@ const createRefresher = (io, size, changed) => {
     ticker = io.every(periodMs, poke)
   }
 
-  /** `{every, note}`: the seconds between updates, 0 for off, and whether a sentence is wanted. Off until it is drawn. */
+  /**
+   * `{every, sentence, shared}`: the seconds between updates, 0 for off, whether sentences are wanted, and whether Claude
+   * is asked to write them too. Off until it is drawn.
+   */
   const settings = async () => {
     try {
-      if (!size().columns) return { every: 0, note: false }
-      const { every, note } = JSON.parse(await ask(['settings', '--json', '--session', await io.session()]))
+      if (!size().columns) return { every: 0, sentence: false }
+      const { every, sentence, shared } = JSON.parse(await ask(['settings', '--json', '--session', await io.session()]))
 
-      return { every: Number(every) || 0, note: note === true }
+      return { every: Number(every) || 0, sentence: sentence === true, shared: shared === true }
     } catch {
-      return { every: 0, note: false }
+      return { every: 0, sentence: false }
     }
   }
 
@@ -98,9 +97,7 @@ const createRefresher = (io, size, changed) => {
         schedule((await settings()).every)
       }
       const session = await io.session()
-      const { columns, maxRows } = size()
-      const room = Math.max(1, maxRows - sentenceRows(columns))
-      show(parseRows(await ask(['rows', '--json', '--max-rows', String(room), '--session', session])))
+      show(parseRows(await ask(['rows', '--json', '--max-rows', String(size().maxRows), '--session', session])))
     } catch {
       show(NOTHING)
     } finally {
@@ -150,8 +147,7 @@ export const register = on => {
 
   /** Under the prompt: one line while the person has hidden the panel, nothing otherwise. */
   const pin = () => {
-    const parts = [band?.content().headline, narrator?.sentence()].filter(Boolean)
-    const text = isCollapsed && parts.length ? parts.join(' · ') : undefined
+    const text = (isCollapsed && band?.content().headline) || undefined
     if (text === pinned) return
     pinned = text
     setStatus(text)
@@ -192,7 +188,7 @@ export const register = on => {
           ),
       },
       () => band.content().running,
-      changed,
+      sentence => $.ui.log(sentence), // Claude Code puts the plugin's name in front
     )
     band.poke()
 
@@ -251,15 +247,13 @@ export const register = on => {
       pin()
     }
     const { lines, table } = band?.content() ?? NOTHING
-    const sentence = narrator?.sentence()
-    if (hasSurvey || view.agentId !== undefined || !(lines.length || table || sentence)) return next(e)
+    if (hasSurvey || view.agentId !== undefined || (lines.length === 0 && !table)) return next(e)
     const { Box, Markdown, Text } = $.ui.resolve(e)
     const style = line => ({ bold: line.startsWith('🔄'), dimColor: line.startsWith('⏳'), wrap: 'truncate-end' })
 
     return h(
       Box,
       { flexDirection: 'column' },
-      ...(sentence ? [h(Text, {}, h(Text, { inverse: true }, TAG), ` ${sentence}`)] : []),
       ...lines.slice(0, maxRows).map(line => h(Text, style(line), line)),
       ...(table ? [h(Markdown, { text: table })] : []),
     )
