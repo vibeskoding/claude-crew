@@ -1672,6 +1672,12 @@ class TamperProtectionTests(GuardTestCase):
             # a name only claude-crew uses counts everywhere
             ("echo x > crew_guard.py", L), ("echo x > agent_watch.py", L), ("echo x > decide.json", L), ("tool -tdecide.json", L),
             ("echo x > claude-crew.local.json", L), ("tool --target=x/crew_guard.py", L), ("cp x -tdir/decide.json", L),
+            # but for a module's test file outside the runtime folder
+            ("python3 -m unittest discover -s install -p test_agent_watch.py", U), ("pytest install/test_agent_watch.py", U),
+            ("cd app && pytest install/test_agent_watch.py", U), ("echo x > install/test_agent_watch.py", U),
+            ("echo x > ~/.claude/claude-crew/test_agent_watch.py", L), ("cd ~/.claude/claude-crew && cp a test_agent_watch.py", L),
+            ("cp a test_agent_watch.py agent_watch.py", L), ("pytest test_agent_watch.py; cp a agent_watch.py", L),
+            ("ln -s ~/.claude/claude-crew/agent_watch.py test_agent_watch.py", L),
         ])
 
     def test_unique_and_generic_names_are_split_as_decided(self):
@@ -1685,7 +1691,13 @@ class TamperProtectionTests(GuardTestCase):
                                    ("~/x/update.py", True, False), ("-tupdate.py", True, True), ("decide.json", False, True),
                                    ("a/b/crew_guard.py", False, True), ("claude-crew/update.py", False, False), (".claude/claude-crew/update.py", False, True),
                                    ("$claude_config_dir/mode.json", False, True), ("update.pyc", True, False), ("update.py.bak", True, False),
-                                   ("test_update.py", True, False), ("a/my-mode.json", True, False), ("of=update.py", True, True), ("test_crew_guard.py", False, True)):
+                                   ("test_update.py", True, False), ("a/my-mode.json", True, False), ("of=update.py", True, True),
+                                   # a module's test file is another file, as a whole name and outside the runtime folder
+                                   ("test_agent_watch.py", False, False), ("install/test_crew_guard.py", True, False), ("/x/test_crewoff.py", False, False),
+                                   (".claude/claude-crew/test_agent_watch.py", False, True), ("xtest_agent_watch.py", False, True),
+                                   ("-otest_agent_watch.py", False, True), ("of=test_agent_watch.py", False, True), ("w test_agent_watch.py", False, True),
+                                   ("test_xagent_watch.py", False, True), ("test_agent_watch.py/agent_watch.py", False, True),
+                                   ("test_decide.json", False, True), ("test_claude-crew.local.json", False, True), ("xfdecide.json", False, True)):
             with self.subTest(text=text, cd=cd):
                 self.assertEqual(guard.names_guarded_file(text, cd), expected)
 
@@ -1919,6 +1931,24 @@ class TamperProtectionTests(GuardTestCase):
                 self.assertEqual(guard.classify_bash("echo x > notes.txt"), U)
             with mock.patch.dict(guard._ENV, env, clear=True), mock.patch.object(guard, "_CWD", str(root)):
                 self.assertEqual(guard.classify_bash("echo x > mode.json"), U)  # not in the runtime folder: a generic name
+
+    def test_a_modules_test_file_is_locked_where_a_rename_makes_it_the_real_one(self):
+        rename = "rename test_ '' test_agent_watch.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(os.path.realpath(tmp))
+            runtime = root / "cfg" / "claude-crew"
+            runtime.mkdir(parents=True)
+            (root / "clone" / "install").mkdir(parents=True)
+            env = {"HOME": str(root / "home"), "CLAUDE_CONFIG_DIR": str(root / "cfg")}
+            cases = [(runtime, rename, L), (runtime, "cp a test_agent_watch.py", L), (runtime.parent, rename, L),
+                     (root, f"cd cfg; cd claude-crew; {rename}", L), (root, f"cd cfg && cd claude-crew && cp a ./test_agent_watch.py", L),
+                     (root, f"cd {runtime.parent}; cd claude-crew; {rename}", L), (root, f"cd {runtime}; {rename}", L),
+                     (root / "clone", rename, U), (root / "clone", "cd install; cp a test_agent_watch.py", U),
+                     (root / "clone", "python3 -m unittest discover -s install -p test_agent_watch.py", U)]
+            for cwd, command, expected in cases:
+                with self.subTest(cwd=cwd.name, command=command), mock.patch.dict(guard._ENV, env, clear=True), \
+                        mock.patch.object(guard, "_CWD", str(cwd)):
+                    self.assertEqual(guard.classify_bash(command), expected)
 
     def test_the_commands_that_change_the_guard_files_keep_their_own_classes(self):
         """`ccrew update`, `ccrew mode`, and `ccrew decide` write the guard's files themselves, as commands with a class."""

@@ -1749,6 +1749,9 @@ def lies_in_runtime(path: str, folder, places: Places) -> bool:
     return names_runtime(path, PATH, places) or resolves_into_guard(path)
 
 
+# A unique name counts with anything in front of it: `xfdecide.json` may be option letters with their value. Only a module's
+# test file is another file, and only as a whole name: `test_agent_watch.py`, `install/test_agent_watch.py`
+TEST_FILE = re.compile(r"(?:^|/)test_(?:" + "|".join(re.escape(name) for name in sorted(UNIQUE_GUARDED) if name.endswith(".py")) + ")$")
 UNIQUE_SUFFIX = re.compile("(" + "|".join(re.escape(name) for name in sorted(UNIQUE_GUARDED)) + ")$")
 # In front of a generic name stands nothing that belongs to a file name (`x >mode.json`), or option letters (`-tmode.json`):
 # `test_update.py` is another file
@@ -1766,10 +1769,14 @@ def ends_with_state_name(text: str) -> bool:
 
 def names_guarded_file(text: str, changes_dir: bool = False) -> bool:
     """True when a lower-cased operand ends with the name of a guarded file. A name only claude-crew uses (decide.json,
-    claude-crew.local.json, crew_guard.py, agent_watch.py) always counts, whatever comes before it. A generic name (update.py,
+    claude-crew.local.json, crew_guard.py, agent_watch.py) always counts, whatever comes before it, but for the test file of
+    a module outside the runtime folder (TEST_FILE). A generic name (update.py,
     mode.json, permissions.json, ...) counts only as a whole name (GENERIC_SUFFIX) and where it can be claude-crew's: a path
     with a `claude-crew` part or a config-folder reference, or a bare or relative name in a command that changes directory,
     where the folder cannot be known. `black app/update.py` is not it, nor is `cd app; pytest test_update.py`. O(len(text))."""
+    if TEST_FILE.search(text):  # in the runtime folder, by its text or where the command is or was, `rename` makes it the real one
+        return names_runtime(text, WORD, current_places()) or (not text.startswith(("/", "~")) and (
+            cwd_reaches_guard() or any(folder and folder_reaches_guard(folder) for folder in _BEEN_IN)))
     if UNIQUE_SUFFIX.search(text):
         return True
     if GENERIC_SUFFIX.search(text) is None and not ends_with_state_name(text):

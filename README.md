@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| Version | 0.7.1 |
+| Version | 0.7.2 |
 | Agents | 36 in 8 categories. Model and effort come from the profile in effect (`ccrew profile`; see [Profiles](docs/modes-and-switches.md#profiles)); the frontmatter holds `balanced` |
 | Skills | 189, including `operating-principles` (preloaded by every agent), `orchestration` (the main-session playbook), the `ccrew-*` command skills (`ccrew-status`, `ccrew-update`, `ccrew-agent-decision`, `ccrew-sessions` to move or delete sessions, `ccrew-cleanup` to free disk, `ccrew-progress` for where are we, `ccrew-todo` for the live progress list), and `reverse-engineering` (re-implement, fork, or reach parity with another product) |
 | Install | One prompt to Claude Code (`SETUP.md`) into a project or globally; or load the folder as a plugin |
