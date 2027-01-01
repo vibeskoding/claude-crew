@@ -130,6 +130,17 @@ class Verdicts(Base):
         self.assertEqual((states["fresh"].verdict, states["stale"].verdict), ("ok", "stalled"))
         self.assertIn('still waiting on "Bash: ls"', states["stale"].reasons[0])  # quoted: transcript data
 
+    def test_links_to_a_deleted_session_are_no_agents_and_live_links_still_count(self):
+        """A resumed session links to the agents of the session before it; those files may be gone."""
+        for suffix in (".jsonl", ".meta.json"):
+            (self.subagents / f"agent-gone{suffix}").symlink_to(self.config / f"deleted{suffix}")
+        self.agent("real", [tool_use("u1")], idle_min=20)
+        (self.subagents / "agent-linked.jsonl").symlink_to(self.subagents / "agent-real.jsonl")
+        (self.subagents / "agent-starting.meta.json").write_text("{}")  # spawned, no transcript yet
+        states = self.states()
+        self.assertEqual(sorted(states), ["linked", "real", "starting"])
+        self.assertEqual((states["linked"].verdict, states["starting"].verdict), ("stalled", "ok"))
+
     def test_custom_threshold(self):
         self.agent("a", idle_min=6)
         self.assertEqual(self.states(stall=5)["a"].verdict, "stalled")

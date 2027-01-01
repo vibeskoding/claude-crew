@@ -372,6 +372,8 @@ def agent_states(config: Path, sid: str, stall_min: float, now: Optional[float] 
             meta = {}
         meta = meta if isinstance(meta, dict) else {}
         mtime = _mtime(transcript) or _mtime(meta_path)
+        if not mtime:  # a resumed session links to the earlier session's agents; that session's files are gone
+            continue
         state = AgentState(id=agent, description=_short(meta.get("description", "")), mtime=mtime,
                            agent_type=_short(meta.get("agentType", "")), idle_min=round((now - mtime) / 60, 1),
                            finished=bool(meta.get("finished") or meta.get("stoppedByUser")))

@@ -1672,9 +1672,9 @@ class TamperProtectionTests(GuardTestCase):
             # a name only claude-crew uses counts everywhere
             ("echo x > crew_guard.py", L), ("echo x > agent_watch.py", L), ("echo x > decide.json", L), ("tool -tdecide.json", L),
             ("echo x > claude-crew.local.json", L), ("tool --target=x/crew_guard.py", L), ("cp x -tdir/decide.json", L),
-            # but for a module's test file outside the runtime folder
+            # but for a module's test file, which counts like a generic name: after a `cd` only where the folder is not known
             ("python3 -m unittest discover -s install -p test_agent_watch.py", U), ("pytest install/test_agent_watch.py", U),
-            ("cd app && pytest install/test_agent_watch.py", U), ("echo x > install/test_agent_watch.py", U),
+            ("cd app && pytest install/test_agent_watch.py", L), ("echo x > install/test_agent_watch.py", U),
             ("echo x > ~/.claude/claude-crew/test_agent_watch.py", L), ("cd ~/.claude/claude-crew && cp a test_agent_watch.py", L),
             ("cp a test_agent_watch.py agent_watch.py", L), ("pytest test_agent_watch.py; cp a agent_watch.py", L),
             ("ln -s ~/.claude/claude-crew/agent_watch.py test_agent_watch.py", L),
@@ -1692,8 +1692,8 @@ class TamperProtectionTests(GuardTestCase):
                                    ("a/b/crew_guard.py", False, True), ("claude-crew/update.py", False, False), (".claude/claude-crew/update.py", False, True),
                                    ("$claude_config_dir/mode.json", False, True), ("update.pyc", True, False), ("update.py.bak", True, False),
                                    ("test_update.py", True, False), ("a/my-mode.json", True, False), ("of=update.py", True, True),
-                                   # a module's test file is another file, as a whole name and outside the runtime folder
-                                   ("test_agent_watch.py", False, False), ("install/test_crew_guard.py", True, False), ("/x/test_crewoff.py", False, False),
+                                   # a module's test file counts like a generic name, and only as a whole name
+                                   ("test_agent_watch.py", False, False), ("install/test_crew_guard.py", True, True), ("/x/test_crewoff.py", True, False),
                                    (".claude/claude-crew/test_agent_watch.py", False, True), ("xtest_agent_watch.py", False, True),
                                    ("-otest_agent_watch.py", False, True), ("of=test_agent_watch.py", False, True), ("w test_agent_watch.py", False, True),
                                    ("test_xagent_watch.py", False, True), ("test_agent_watch.py/agent_watch.py", False, True),
@@ -1943,6 +1943,10 @@ class TamperProtectionTests(GuardTestCase):
             cases = [(runtime, rename, L), (runtime, "cp a test_agent_watch.py", L), (runtime.parent, rename, L),
                      (root, f"cd cfg; cd claude-crew; {rename}", L), (root, f"cd cfg && cd claude-crew && cp a ./test_agent_watch.py", L),
                      (root, f"cd {runtime.parent}; cd claude-crew; {rename}", L), (root, f"cd {runtime}; {rename}", L),
+                     # a folder that is not known may be the runtime folder
+                     (root, f"cd $X && {rename}", L), (root, f'cd "$(cat p)"; {rename}', L), (root, f"cd -; {rename}", L), (root, f"popd; {rename}", L),
+                     (root, f"CDPATH={runtime.parent} cd claude-crew && {rename}", L), (root, "cd $X && cp a test_crew_guard.py", L),
+                     (root, "rename test_ '' \"$D/test_agent_watch.py\"", L), (root, "rename test_ '' ~/.claude/*/test_agent_watch.py", L),
                      (root / "clone", rename, U), (root / "clone", "cd install; cp a test_agent_watch.py", U),
                      (root / "clone", "python3 -m unittest discover -s install -p test_agent_watch.py", U)]
             for cwd, command, expected in cases:
