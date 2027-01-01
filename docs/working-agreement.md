@@ -58,7 +58,7 @@ The working agreement ([`templates/CLAUDE.md`](../templates/CLAUDE.md)) binds th
 | Efficiency | Parallel by default in every mode, one after the other only for a real dependency, the same file, a measurement, or a machine limit; temporary files in `.cache/<YYYYMMDD>_<topic>/` |
 | Machine limits | At most the measured number of subagents and heavy jobs; heavy jobs niced and capped; end-to-end tests measure the machine and report peak CPU and RAM; the user never feels lag |
 | Engineering quality | Complexity stated and never quadratic on unbounded input; no code smells; modular and reusable; libraries chosen by `dependency-evaluation`; container images pinned to version and digest |
-| Formats | Diagrams always in plain Mermaid; dates `YYYY-MM-DD`; times in the device's local time zone with the offset (`2026-11-28 05:08 +07:00`), with UTC kept beside machine and evidence times; currency `12,345.67 USD` |
+| Formats | Diagrams always in plain Mermaid; dates `YYYY-MM-DD`; times as 24-hour local time (`2026-11-28 17:08`), with a short offset (`+7`) only when more than one time zone is involved, and UTC kept beside machine and evidence times; currency `12,345.67 USD` |
 | Handoff and report | Goal, scope, inputs, acceptance, constraints before starting; report as Result, Details, Evidence, Open items, Files |
 | Memory | Store only what the code, documents, and history do not show; no secrets or personal data |
 

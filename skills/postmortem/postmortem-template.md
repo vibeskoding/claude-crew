@@ -10,7 +10,7 @@
 | Signed off by | Incident commander, `<YYYY-MM-DD>` |
 | Status | Draft / in review / published / actions closed |
 
-Times: local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +07:00 (2026-11-27 22:08Z)`; the zone comes from the device (`date +%z`).
+Times: local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +7 (2026-11-27 22:08Z)`; the zone comes from the device (`date +%z`).
 
 ## Summary
 Three to five sentences: what happened, impact in numbers, how it was detected, how it was contained and recovered, the main contributing factors.

@@ -1,6 +1,6 @@
 # Hunt record template
 
-One record per hunt, kept with the hunt backlog at the path the orchestrator names. Replace every `<…>`. Hunt records can hold sensitive detail: share them on a need-to-know basis, keep personal data pseudonymous, defang indicators, and never include secret values. Query windows are in UTC, as in the query text; every other time is local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +07:00 (2026-11-27 22:08Z)`.
+One record per hunt, kept with the hunt backlog at the path the orchestrator names. Replace every `<…>`. Hunt records can hold sensitive detail: share them on a need-to-know basis, keep personal data pseudonymous, defang indicators, and never include secret values. Query windows are in UTC, as in the query text; every other time is local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +7 (2026-11-27 22:08Z)`.
 
 ## 1. Header
 | Field | Value |

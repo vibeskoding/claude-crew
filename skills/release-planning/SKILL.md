@@ -67,7 +67,7 @@ The rollback floor is the oldest version that can run against the data, contract
 4. If the floor equals the new version, the release is roll-forward only: say so, attach the forward-fix plan, and get explicit acceptance at go/no-go.
 
 ## Calendar and communication
-Calendar row: version, type (major, minor, patch, hotfix), candidate cut, freeze start, go/no-go (date, time, time zone), window, release owner (role), status.
+Calendar row: version, type (major, minor, patch, hotfix), candidate cut, freeze start, go/no-go (date, time; time zone when more than one is involved), window, release owner (role), status.
 
 | When | Message | Audience | Channel |
 |---|---|---|---|
@@ -82,21 +82,21 @@ Draft every message; the orchestrator sends it.
 1. **Read the evidence:** `git tag --list`, `git log <last tag>..<candidate>`, merged pull requests, CI status of the candidate, the change schedule, and prior release records.
 2. **Scheme and cadence:** confirm the scheme and cadence in force; propose a change only with options and one Recommendation.
 3. **Scope and number:** classify each change and derive the version bump.
-4. **Dates:** candidate cut, freeze, go/no-go, window — absolute dates with time zone, checked against freeze periods.
+4. **Dates:** candidate cut, freeze, go/no-go, window — absolute dates, with the time zone when more than one is involved, checked against freeze periods.
 5. **Criteria:** go/no-go criteria with thresholds, evidence, and owners.
 6. **Rollback floor** from the one-way changes.
 7. **Communication:** calendar row and message drafts.
 8. **Go/no-go:** collect evidence, record the decision, and hand over the tag, merge, and deploy steps to the orchestrator.
 
 ## Output
-Release plan: version and scheme, scope list, ladder with dates, freeze rules, go/no-go table, rollback floor with reasons, calendar row, message drafts, open items with options. Go/no-go record: date and time with time zone, candidate digest, decision, criteria status with evidence, conditions, decider and attendees by role.
+Release plan: version and scheme, scope list, ladder with dates, freeze rules, go/no-go table, rollback floor with reasons, calendar row, message drafts, open items with options. Go/no-go record: date and time, candidate digest, decision, criteria status with evidence, conditions, decider and attendees by role.
 
 ## Quality checklist
 - [ ] The version number follows the scheme and the actual change list.
 - [ ] Every stage promotes the same digest; no environment rebuilds.
 - [ ] Go/no-go criteria existed before the candidate was cut; each has a threshold, evidence, and owner.
 - [ ] The rollback floor is stated with its one-way changes; roll-forward-only releases are explicitly accepted.
-- [ ] Dates are absolute with time zone and clear of freeze periods and conflicting changes.
+- [ ] Dates are absolute, with the time zone when more than one is involved, and clear of freeze periods and conflicting changes.
 - [ ] Tags, merges, deploys, and messages are handed over, not performed.
 
 ## Pitfalls

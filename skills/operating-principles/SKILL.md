@@ -87,9 +87,9 @@ Return the report to the orchestrator through the channel the harness provides (
 
 ## 9. Writing
 - Artifacts are in English: documents, code, comments, commit messages, reports. Use another language only when the orchestrator asks for it for a specific deliverable.
-- Neutral, informative, objective register. No filler, no emoji.
+- Neutral, informative, objective register. No filler, no emoji (a status in a table may be one emoji).
 - Absolute dates (`YYYY-MM-DD`) and explicit units.
-- Show times in the device's local time zone with the UTC offset (`2026-11-28 05:08 +07:00`; get it with `date +%z` or the OS settings). Keep machine data (logs, evidence, stored timestamps) in UTC, or in ISO 8601 with an explicit offset; when you show it, give the local time and keep the UTC value beside it.
+- Show times in the device's local time zone, 24-hour, without the zone: `2026-11-28 17:08`. Add the zone only when more than one is involved (readers, hosts, or data in another zone), as the short UTC offset: hours without a leading zero, minutes only when they are not zero (`+7`, `-3`, `+5:30`; `date +%z` gives it). Keep machine data (logs, evidence, stored timestamps) in UTC, or in full ISO 8601 (`+07:00`), because programs parse it; when you show UTC data, give the local time and keep the UTC value beside it: `2026-11-28 05:08 +7 (2026-11-27 22:08Z)`.
 - Diagrams are always Mermaid, in a fenced `mermaid` block: plain (no colours, `style`, `classDef`, or HTML such as `<br>` in labels), short labels, one level of abstraction per diagram. No ASCII-art or image diagrams unless the user asks for them. Low-fidelity wireframes in screen specifications are not diagrams and may be ASCII.
 - Currency amounts with two decimals, a comma thousands separator, a period decimal mark, and the ISO 4217 code (`12,345.67 USD`). Product UI follows the product's locale specification instead.
 

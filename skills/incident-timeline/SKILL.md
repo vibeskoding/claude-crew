@@ -12,7 +12,7 @@ description: Reconstruct an incident as one evidence-backed timeline, correlated
 - Actor is one of Attacker, Defender (role, never a personal name), System (automation, schedules, users acting normally), or Unknown. Unknown stays until evidence decides; never assign Attacker by assumption.
 - Times can lie: clock drift and ingestion delay (`log-analysis`), and file times an attacker can change — Timestomp, T1070.006 (attack.mitre.org, ATT&CK v20.1, accessed 2026-11-28). Corroborate file-system times with logs before relying on them.
 - Give each time its precision (second, minute, day) and a range where uncertain; sort by the earliest possible time.
-- Normalise, sort, and correlate in UTC. Show each time as local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08:12 +07:00 (2026-11-27 22:08:12Z)`, the zone taken from the device (`date +%z`; `operating-principles` §9).
+- Normalise, sort, and correlate in UTC. Show each time as local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08:12 +7 (2026-11-27 22:08:12Z)`, the zone taken from the device (`date +%z`; `operating-principles` §9).
 - Gaps are rows, not silence: a window where an in-scope entity or source has no data (retention, agent down, log tampering) is recorded with its effect on conclusions.
 - Conflicts stay visible: keep both events with their sources and say which is preferred and why.
 - The timeline is living and versioned (`v1`, `v2`, each with its date and time, local and UTC), because notifications and the postmortem quote it. A published version is never edited; corrections go into the next version with a change note.

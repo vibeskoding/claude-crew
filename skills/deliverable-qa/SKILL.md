@@ -21,7 +21,7 @@ description: Gate a deliverable before it is published or sent — sourced numbe
 | 3 | Number ties | Each figure traces to a source: a reconciliation statement (`data-reconciliation`), a cited extract, or a query output, within the stated tolerance | Untraced figure, or a difference beyond tolerance |
 | 4 | Recomputation | Totals, subtotals, cross-foot, percentages (numerator, denominator, and base stated), averages, growth rates, currency and unit conversions | Mismatch after the rounding rule |
 | 5 | Internal consistency | The same figure, name, date, period, unit, scope, and conclusion in summary, body, tables, charts, appendices, and companion files (CSV, slides, JSON) | Any contradiction |
-| 6 | Dates and units | Absolute dates `YYYY-MM-DD`; a time zone with every time; period boundaries; explicit units and currency | Relative date ("last week", "Q3" without a year), missing unit or time zone |
+| 6 | Dates and units | Absolute dates `YYYY-MM-DD`; 24-hour times, with the time zone when more than one is involved; period boundaries; explicit units and currency | Relative date ("last week", "Q3" without a year), missing unit, or a time zone missing where several are involved |
 | 7 | Links | Relative links resolve (Glob); anchors match a heading (Grep); external URLs from link-check output the orchestrator supplies | Broken link or anchor |
 | 8 | Sources | Every citation has a row in the sources register with origin, retrieval time in UTC, and mode (`source-provenance`); every web claim has a URL and access date | Citation without a row, or a row without origin |
 | 9 | Template completeness | Every section and metadata field the template requires is present and filled | Missing or empty |

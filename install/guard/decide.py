@@ -79,6 +79,7 @@ USER_MESSAGE_MAX = 3000               # the user's one-line view of the mode and
 MAX_TEXT = 300
 WARNING_MAX = 300                     # characters of one warning shown in a context line or the user's message
 MAX_APPROVALS = 50                    # per scope: the hook puts every approval into the session context
+STORED_TIME_MAX = 25                  # characters shown of a stored time that cannot be read
 FILE_MODE = 0o600
 SESSION_START = "SessionStart"
 ASK_TOOL = "AskUserQuestion"
@@ -148,6 +149,16 @@ def _import_sibling(name: str):
 
 def local_now() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def shown_time(stored) -> str:
+    """A stored ISO 8601 time as people read it: 24-hour local time without a zone, `2026-11-28 17:08`. Text that is no
+    such time comes back printable and cut."""
+    try:
+        moment = datetime.datetime.fromisoformat(str(stored).replace("Z", "+00:00"))
+        return moment.astimezone().strftime("%Y-%m-%d %H:%M")
+    except (ValueError, OverflowError, OSError):
+        return printable(str(stored))[:STORED_TIME_MAX]
 
 
 def global_file(env: dict) -> Path:
@@ -369,7 +380,7 @@ def print_status(res: Resolved) -> None:
         return
     print(f"Standing approvals ({len(res.approvals)}):")
     for a in res.approvals:
-        print(f"  {a['number']}. [{a['scope']}] {a['text']}" + (f"  ({a['at']})" if a["at"] else ""))
+        print(f"  {a['number']}. [{a['scope']}] {a['text']}" + (f"  ({shown_time(a['at'])})" if a["at"] else ""))
 
 
 def hook_text(res: Resolved) -> str:

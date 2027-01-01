@@ -51,7 +51,7 @@ Run migrations as a separate, gated step, never on application start across repl
 3. **Gates and triggers** from SLOs or baseline, with their owners.
 4. **Order** migrations, configuration, and feature flags.
 5. **Write** the deploy plan and its runbook (`runbook-writing`), with the point of no return named.
-6. **Window and announcement:** date, time and time zone, duration, freeze-calendar check, approver, owner on call, channel; announce before with impact and rollback trigger, and after with the result. Classify the change, route its approval, and draft the announcements with `change-management`.
+6. **Window and announcement:** date and time (time zone when more than one is involved), duration, freeze-calendar check, approver, owner on call, channel; announce before with impact and rollback trigger, and after with the result. Classify the change, route its approval, and draft the announcements with `change-management`.
 
 ## Output
 | # | Step | Artifact or version | Gate (signal, threshold, bake time) | Rollback trigger | Rollback action | Reversible | Owner |

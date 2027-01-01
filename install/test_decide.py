@@ -350,6 +350,27 @@ class ApproveTests(Sandbox):
         [entry] = self.project_block()["approvals"]
         self.assertEqual((entry["text"], entry["scope"]), ("local one", "local"))
 
+    def test_status_shows_when_an_approval_was_given_without_a_zone(self):
+        self.approve(SAMPLE)
+        [entry] = self.read(self.global_path)["approvals"]
+        out = self.run_decide("status")[1]
+        self.assertIn(f"{SAMPLE}  ({entry['at'][:10]} {entry['at'][11:16]})", out)
+        self.assertNotIn(entry["at"], out)
+
+    def test_shown_time_is_local_24_hour_without_a_zone(self):
+        old_tz = os.environ.get("TZ")
+        self.addCleanup(lambda: (os.environ.__setitem__("TZ", old_tz) if old_tz is not None
+                                 else os.environ.pop("TZ", None), time.tzset()))
+        os.environ["TZ"] = "WIB-7"
+        time.tzset()
+        for stored, shown in (("2026-11-28T17:08:09+07:00", "2026-11-28 17:08"), ("2026-11-28T17:08:09Z", "2026-11-29 00:08"),
+                              ("2026-11-28T17:08:09+05:30", "2026-11-28 18:38"), ("2026-11-28T17:08:09", "2026-11-28 17:08"),
+                              ("2026-11-28T17:08:09.123456+00:00", "2026-11-29 00:08"),
+                              ("0001-01-01T00:00:00+14:00", "0001-01-01T00:00:00+14:00"), ("soon", "soon"), ("", ""),
+                              (None, "None"), ("a\x1b[31m\nb", "a [31m b"), ("x" * 99, "x" * 25)):
+            with self.subTest(stored=stored):
+                self.assertEqual(decide.shown_time(stored), shown)
+
     def test_approvals_append_in_order(self):
         for text in ("one", "two", "three"):
             self.approve(text)

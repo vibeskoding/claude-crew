@@ -1,6 +1,6 @@
 # Battle-test case template
 
-Keep the case set next to the validation plan (for example `validation/<rule-id>/bt-cases.yml`), freeze it with SHA-256 before any rule logic is read, and replace every `<…>`. The YAML records are machine data: times stay ISO 8601 UTC (`<UTC>` means `YYYY-MM-DDTHH:MM:SSZ`). Plans and reports built from them show each time as local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +07:00 (2026-11-27 22:08Z)`.
+Keep the case set next to the validation plan (for example `validation/<rule-id>/bt-cases.yml`), freeze it with SHA-256 before any rule logic is read, and replace every `<…>`. The YAML records are machine data: times stay ISO 8601 UTC (`<UTC>` means `YYYY-MM-DDTHH:MM:SSZ`). Plans and reports built from them show each time as local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +7 (2026-11-27 22:08Z)`.
 
 ## Authorisation (one per run window)
 

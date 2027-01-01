@@ -62,7 +62,7 @@ Measured at setup ({{MEASURED_AT}}): {{CPU_CORES}} CPU cores, {{RAM_GB}} GB RAM;
 
 ## Formats
 - Dates `YYYY-MM-DD`; explicit units.
-- Times: local with UTC offset (`2026-11-28 05:08 +07:00`). Machine data stays UTC or ISO 8601 with offset; shown, keep UTC beside local: `2026-11-28 05:08 +07:00 (2026-11-27 22:08Z)`.
+- Times shown: 24-hour local time without a zone (`2026-11-28 17:08`). Add the zone only when more than one is involved (readers, hosts, or data in another zone), as a short offset: `17:08 +7`, `+5:30`. Machine data stays UTC or full ISO 8601 (`+07:00`); when shown, keep UTC beside local: `2026-11-28 05:08 +7 (2026-11-27 22:08Z)`.
 - Diagrams are always Mermaid (fenced `mermaid`): no colours, `style`, `classDef`, or HTML; short labels; one abstraction level. No ASCII-art or image diagrams unless asked (low-fidelity wireframes may be ASCII).
 - Currency `12,345.67 USD` (ISO 4217); product UI follows its locale.
 - Code, comments, documents, and commit messages in English.

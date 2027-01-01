@@ -51,7 +51,6 @@ if "extra-host-child" in sys.argv:
 subprocess.Popen([sys.executable, "-c", sys.argv[2]] + sys.argv[3:]).wait()
 time.sleep(60)
 """
-TIME_FORMAT = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} [+-]\d{2}:\d{2}$")
 
 
 def sid(n, tail="1111-4222-8333-444455556666"):
@@ -281,7 +280,7 @@ class ListTests(Base):
         self.assertTrue(lines[0].startswith(sid(2)))
         self.assertIn("Renamed in transcript", lines[1])
         self.assertIn('"first prompt with spaces in', lines[1])
-        self.assertRegex(lines[1], r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} [+-]\d{2}:\d{2}")
+        self.assertRegex(lines[1], r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}  ")
 
     def test_title_precedence_custom_json_then_transcript_custom_then_generated(self):
         self.add_session(self.src, sid(1), custom_json="From custom-title.json")
@@ -330,21 +329,27 @@ class ListTests(Base):
         code, out, _ = self.run_cli("list", "--dir", weird)
         self.assertIn(sid(1), out)
 
-    def test_local_time_format_follows_the_timezone(self):
+    def test_times_are_shown_local_without_a_zone_and_stored_with_one(self):
         old_tz = os.environ.get("TZ")
         self.addCleanup(lambda: (os.environ.__setitem__("TZ", old_tz) if old_tz is not None
                                  else os.environ.pop("TZ", None), time.tzset()))
-        for tz, suffix in (("WIB-7", "+07:00"), ("UTC0", "+00:00"), ("NST3:30", "-03:30"), ("IST-5:30", "+05:30")):
+        for tz, shown, stored in (("WIB-7", "2023-11-15 05:13", "2023-11-15T05:13:20+07:00"),
+                                  ("UTC0", "2023-11-14 22:13", "2023-11-14T22:13:20+00:00"),
+                                  ("NST3:30", "2023-11-14 18:43", "2023-11-14T18:43:20-03:30"),
+                                  ("IST-5:30", "2023-11-15 03:43", "2023-11-15T03:43:20+05:30")):
             with self.subTest(tz=tz):
                 os.environ["TZ"] = tz
                 time.tzset()
-                text = sessions.local_time(1_700_000_000)
-                self.assertRegex(text, TIME_FORMAT)
-                self.assertTrue(text.endswith(suffix), text)
+                self.assertEqual(sessions.local_time(1_700_000_000), shown)
+                self.assertEqual(sessions.iso_time(1_700_000_000), stored)
         os.environ["TZ"] = "WIB-7"
         time.tzset()
         self.add_session(self.src, sid(1), mtime=1_700_000_000)
-        self.assertIn("2023-11-15 05:13 +07:00", self.run_cli("list", "--dir", self.src)[1])
+        out = self.run_cli("list", "--dir", self.src)[1]
+        self.assertIn("2023-11-15 05:13  ", out)
+        self.assertNotIn("+07", out)
+        row = json.loads(self.run_cli("list", "--dir", self.src, "--json")[1])["sessions"][0]
+        self.assertEqual(row["last_activity"], "2023-11-15T05:13:20+07:00")
 
 
 class MoveTests(Base):

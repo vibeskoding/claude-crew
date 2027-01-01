@@ -11,7 +11,7 @@ description: Run change enablement for a production change — change request, t
 - Emergency is a type, not a shortcut: use it only when waiting for the next window causes more harm (an incident in progress, an exploited vulnerability). Never relabel a change as emergency to escape a window or a freeze.
 - Every emergency change gets its full record within 2 working days and a post-implementation review (guidance; use the organisation's limit where one exists).
 - No secret values in a change request; name the secret and where it lives.
-- Dates and times are absolute. Times are local time with its UTC offset (`2026-11-28 05:08 +07:00`, `operating-principles` §9); a time copied from a log or tool keeps its UTC value beside it.
+- Dates and times are absolute. Times are 24-hour local time, with the short offset when more than one time zone is involved (`2026-11-28 17:08`, `17:08 +7`, `operating-principles` §9); a time copied from a log or tool keeps its UTC value beside it.
 
 ## Terms
 ITIL 4 Foundation glossary (PeopleCert, official training materials, accessed 2026-11-28):

@@ -69,7 +69,6 @@ PREFS_FILE = Path("claude-crew") / "prefs.json"
 LOG_FILE = Path("claude-crew") / "prefs.log"
 LOG_TAIL_BYTES = 64 * 1024
 VALUE_SHOWN_MAX = 40                   # characters of an invalid stored value quoted in a warning
-TIMESTAMP_SHOWN_MAX = 25               # characters of a log timestamp shown (a UTC time is 20)
 UNSET_ENV_VALUES = ("", "0", "false")  # an environment value that counts as not set when looking for shadowing
 PLUGIN_PREFIX = "agent-crew" + ":"  # spelled in two parts: installed files must not carry the plugin reference form
 AGENT_TOOLS = ("Agent", "Task")
@@ -503,7 +502,7 @@ def describe(value: Value) -> str:
 def change_text(entry: Optional[dict]) -> Optional[str]:
     if not entry:
         return None
-    when = decide.printable(str(entry.get("at")))[:TIMESTAMP_SHOWN_MAX]
+    when = decide.shown_time(entry.get("at"))
     return f"delete mode changed {when}: {entry.get('old') or 'unset'} -> {entry.get('new')} ({entry.get('scope')})"
 
 

@@ -1,6 +1,6 @@
 # Custody log — `EV-<incident>-<n>`
 
-One log per evidence item, append-only. The item's register row lives in `sources.md` (`source-provenance`); this log records only custody. Times are recorded in UTC (ISO 8601), the custody record of authority, and shown with the local time and its offset first, `2026-11-28 05:08 +07:00 (2026-11-27 22:08Z)`; the zone comes from the device (`date +%z`). People as roles unless legal requires names for proceedings; then names live only in the sealed copy of this log.
+One log per evidence item, append-only. The item's register row lives in `sources.md` (`source-provenance`); this log records only custody. Times are recorded in UTC (ISO 8601), the custody record of authority, and shown with the local time and its offset first, `2026-11-28 05:08 +7 (2026-11-27 22:08Z)`; the zone comes from the device (`date +%z`). People as roles unless legal requires names for proceedings; then names live only in the sealed copy of this log.
 
 ## Item
 | Field | Value |

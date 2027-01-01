@@ -44,7 +44,7 @@ Checks, health gates, and dashboards that prove success; who verifies; how long 
 Trigger (signal, threshold, window); steps; measured duration; rollback floor; what does not roll back (data, messages, external calls) and its remedy.
 
 ## Window
-Start and end (YYYY-MM-DD HH:MM ±hh:mm, local time with its UTC offset); abort time; freeze-calendar check; conflicting changes checked; on-call (roles).
+Start and end (YYYY-MM-DD HH:MM, 24-hour local time, with the short offset such as `+7` when more than one time zone is involved); abort time; freeze-calendar check; conflicting changes checked; on-call (roles).
 
 ## Communication
 | When | Audience | Channel | Message draft |

@@ -12,7 +12,7 @@ description: Design or review a dashboard or report for a named audience — dec
 - Colour: one neutral for context and one accent for the focus; sequential palettes for magnitude, diverging palettes around a meaningful midpoint (zero variance, target), at most about eight categorical hues (guidance). Avoid red–green as the only distinction.
 - Never convey meaning by colour alone (WCAG 1.4.1): status tiles carry text or an icon, series carry direct labels. Text contrast at least 4.5:1, chart marks and status indicators at least 3:1 against their background (WCAG 1.4.3, 1.4.11); `design-system` has the contrast formula, `accessibility-review` the full audit.
 - Numbers: currency with its ISO 4217 code; two decimals in tables; tiles may abbreviate (`65.8k USD`) when the exact value is one click away; a comma thousands separator and a period decimal mark (`12,345.67 USD`); percentages to one decimal; differences between percentages in percentage points; numbers right-aligned in tables; the same unit across a row or axis.
-- Show freshness and provenance on the page: "Data to YYYY-MM-DD HH:MM ±hh:mm (UTC value), source, cost basis", in the local time of the device that shows it, with its UTC offset (`operating-principles` §9). Mark provisional periods.
+- Show freshness and provenance on the page: "Data to YYYY-MM-DD HH:MM ±h[:mm] (UTC value), source, cost basis", in the local time of the device that shows it, with its UTC offset (`operating-principles` §9). Mark provisional periods.
 
 ## Chart choice
 | Question | Use | Avoid |
@@ -37,7 +37,7 @@ Example values are illustrative.
 | Target or budget | Budget 70,000.00 USD |
 | Status in text, colour secondary | On track |
 | Context | 13-month sparkline; range 64,120.00–67,420.00 USD |
-| Freshness | Data to 2026-11-21 06:59 +07:00 (2026-11-20 23:59Z) |
+| Freshness | Data to 2026-11-21 06:59 +7 (2026-11-20 23:59Z) |
 
 ## Procedure
 1. **Brief.** Audience, decisions, up to five questions, refresh cadence, delivery tool, viewing device.

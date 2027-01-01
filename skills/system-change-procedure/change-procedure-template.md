@@ -10,7 +10,7 @@
 | Expected duration | `<minutes>` |
 | Point of no return | `<step, or "none: fully reversible">` |
 
-Times: local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +07:00 (2026-11-27 22:08Z)`; the zone comes from the device (`date +%z`). Commands keep the UTC form they parse.
+Times: local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +7 (2026-11-27 22:08Z)`; the zone comes from the device (`date +%z`). Commands keep the UTC form they parse.
 
 ## 1. Diagnosis
 Cause in one sentence, evidence (command, key output, time (local, UTC)) or link to the diagnostic report, confidence.

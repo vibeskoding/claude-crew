@@ -1,6 +1,6 @@
 # Incident record — `<INCIDENT-ID>`
 
-Restricted: need-to-know. No secret values, live indicators, or unmasked personal data. Times: local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +07:00 (2026-11-27 22:08Z)`; the zone comes from the device (`date +%z`). Evidence and the timeline keep UTC.
+Restricted: need-to-know. No secret values, live indicators, or unmasked personal data. Times: local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +7 (2026-11-27 22:08Z)`; the zone comes from the device (`date +%z`). Evidence and the timeline keep UTC.
 
 ## Summary
 | Field | Value |

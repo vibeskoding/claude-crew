@@ -44,6 +44,7 @@ CLONE_TIMEOUT_S = 300
 INSTALL_TIMEOUT_S = 600
 LOG_MAX_BYTES = 256 * 1024
 MESSAGE_MAX_CHARS = 400
+STORED_TIME_MAX = 25     # characters shown of a stored time that cannot be read
 MAX_NAMES = 5
 MAX_NOTES = 5            # installer notes kept and shown; the rest count as "+M more"
 NOTE_MAX_CHARS = 300
@@ -140,9 +141,18 @@ def parse_time(text):
         return None
     try:
         moment = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
+        return moment.astimezone() if moment.tzinfo is None else moment
+    except (ValueError, OverflowError, OSError):
         return None
-    return moment.astimezone() if moment.tzinfo is None else moment
+
+
+def shown_time(stored) -> str:
+    """A stored time as people read it: 24-hour local time without a zone, "never" for None, other text printable and cut."""
+    moment = parse_time(stored)
+    if moment is not None:
+        with contextlib.suppress(ValueError, OverflowError, OSError):
+            return f"{moment.astimezone():%Y-%m-%d %H:%M}"
+    return "never" if stored is None else one_line(stored, STORED_TIME_MAX)
 
 
 def one_line(text, limit: int = MESSAGE_MAX_CHARS) -> str:
@@ -536,7 +546,7 @@ def cmd_status(args) -> int:
     if state is None:
         print("policy: off (no update.json)")
         return 0
-    print(f"policy: {state['policy']}  repo: {state.get('repo')}  last check: {state.get('last_check')}")
+    print(f"policy: {state['policy']}  repo: {state.get('repo')}  last check: {shown_time(state.get('last_check'))}")
     if isinstance(state.get("last_result"), dict):
         print("last result: " + describe(state["last_result"]).splitlines()[0])
     return 0

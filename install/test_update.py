@@ -762,6 +762,24 @@ class CliTests(Base):
         self.assertIn("installed: 0.2.2 (project)", out.stdout)
         self.assertIn("policy: auto", out.stdout)
         self.assertIn("0.3.0 is available", out.stdout)
+        self.assertIn("last check: never", out.stdout)
+
+    def test_status_shows_the_last_check_in_local_time_without_a_zone(self):
+        runtime = self.make_install("x", last_check=update.iso(NOW))
+        self.assertIn(f"last check: {NOW.astimezone():%Y-%m-%d %H:%M}\n", self.run_cli(runtime, "status").stdout)
+
+    def test_a_stored_time_that_cannot_be_read_never_breaks_the_status(self):
+        for stored, shown in (("0001-01-01T00:00:00+14:00", "0001-01-01T00:00:00+14:00"), ("soon", "soon"), (5, "5"),
+                              ("a\x1b[31m\nb", "a [31m b"), ("x" * 99, "x" * 24 + "…"), (None, "never")):
+            with self.subTest(stored=stored):
+                self.assertEqual(update.shown_time(stored), shown)
+        for naive in ("0001-01-01T00:00:00", "9999-12-31T23:59:59"):  # at the ends of the range, in any time zone
+            with self.subTest(naive=naive):
+                self.assertTrue(update.shown_time(naive))
+                update.due({"last_check": naive}, NOW)
+        runtime = self.make_install("x", last_check="0001-01-01T00:00:00+14:00")
+        out = self.run_cli(runtime, "status")
+        self.assertEqual((out.returncode, out.stderr), (0, ""))
 
     def test_hook_cli_exits_zero_with_garbage_state(self):
         runtime = self.make_install("x")

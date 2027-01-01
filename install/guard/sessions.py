@@ -185,12 +185,13 @@ def with_real_paths(pairs: PathPairs) -> PathPairs:
 
 
 def local_time(timestamp: float) -> str:
-    """Local time with the UTC offset, for example '2026-11-29 14:05 +07:00'."""
-    moment = datetime.datetime.fromtimestamp(timestamp).astimezone()
-    minutes = int((moment.utcoffset() or datetime.timedelta(0)).total_seconds() // 60)
-    sign = "+" if minutes >= 0 else "-"
-    hours, rest = divmod(abs(minutes), 60)
-    return f"{moment:%Y-%m-%d %H:%M} {sign}{hours:02d}:{rest:02d}"
+    """A time as people read it: 24-hour local time without a zone, for example '2026-11-29 14:05'."""
+    return f"{datetime.datetime.fromtimestamp(timestamp):%Y-%m-%d %H:%M}"
+
+
+def iso_time(timestamp: float) -> str:
+    """A time for programs (JSON): local ISO 8601 with the UTC offset, for example '2026-11-29T14:05:09+07:00'."""
+    return datetime.datetime.fromtimestamp(timestamp).astimezone().isoformat(timespec="seconds")
 
 
 def file_stamp() -> str:
@@ -448,7 +449,7 @@ class SessionInfo:
 
     def as_dict(self) -> Dict[str, Any]:
         return {"id": self.id, "title": self.title, "first_prompt": self.prompt,
-                "last_activity": local_time(self.mtime), "size_bytes": self.size, "status": self.status}
+                "last_activity": iso_time(self.mtime), "size_bytes": self.size, "status": self.status}
 
 
 def _pid_running(pid: int) -> bool:

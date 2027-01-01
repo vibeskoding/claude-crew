@@ -652,7 +652,7 @@ class SessionStartTests(Sandbox):
         data = self.decide_hook()
         self.assertIn("delete permanent (global)", data["systemMessage"])
         self.assertIn("delegate 0 (local)", data["systemMessage"])
-        self.assertIn("unset -> permanent (global)", data["systemMessage"].split("delete mode changed", 1)[1])
+        self.assertRegex(data["systemMessage"], r"delete mode changed \d{4}-\d\d-\d\d \d\d:\d\d: unset -> permanent \(global\)")
         context = data["hookSpecificOutput"]["additionalContext"]
         self.assertIn("delete mode: permanent (global): delete for good", context)
         self.assertIn("claude-crew delete mode changed", context)

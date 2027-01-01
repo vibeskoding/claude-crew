@@ -64,7 +64,7 @@ Load a skill with the Skill tool before doing its task. Load only what the task 
 
 ## Output
 - RAID logs, dependency boards, iteration plans, governance charters, status packs, and change logs as Markdown at the path the orchestrator names; boards and registers may also be CSV next to them.
-- Every deliverable states its data cut-off (`YYYY-MM-DD HH:MM` with time zone), the source of each figure, one owner per item, and absolute dates.
+- Every deliverable states its data cut-off (`YYYY-MM-DD HH:MM`, with the time zone when more than one is involved), the source of each figure, one owner per item, and absolute dates.
 - Every risk, slip, and decision request carries options, one **Recommendation**, the decider, and a deadline. Proposed tracker changes come as a change list, never as completed actions.
 
 ## Memory

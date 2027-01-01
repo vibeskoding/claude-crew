@@ -49,7 +49,7 @@ Frequencies are starting points (guidance); fit them to iteration length and the
 | Benefits | Leading indicators against plan | `business-case`, `product-metrics` | Steering |
 | Steering view | One screen: RAG, milestones, top decisions | `dashboard-design` | Steering |
 
-Every pack states "Data to YYYY-MM-DD HH:MM <time zone>" and the export behind each figure.
+Every pack states "Data to YYYY-MM-DD HH:MM" (with the zone when more than one is involved) and the export behind each figure.
 
 ## Stage gates
 Scale the number of gates to size and risk; a small programme may merge G0–G2.

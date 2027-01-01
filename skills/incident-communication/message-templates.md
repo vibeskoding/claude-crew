@@ -1,6 +1,6 @@
 # Incident message templates
 
-Drafts only. Every template is approved by legal and the incident commander before anyone sends it. Replace every `<…>`; delete lines that do not apply rather than guessing. Times: local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +07:00 (2026-11-27 22:08Z)`; the zone comes from the device (`date +%z`).
+Drafts only. Every template is approved by legal and the incident commander before anyone sends it. Replace every `<…>`; delete lines that do not apply rather than guessing. Times: local time with its UTC offset and the UTC value beside it, `2026-11-28 05:08 +7 (2026-11-27 22:08Z)`; the zone comes from the device (`date +%z`).
 
 ## Holding statement (external, on request)
 > We are investigating `<a security incident / a service disruption>` affecting `<service>`, identified on `<YYYY-MM-DD>`. We have taken steps to `<contain it / protect the service>` and are working with `<internal teams / external specialists>`. We will share more information `<at the next update time / when we can confirm facts>`. `<Contact point>`.
