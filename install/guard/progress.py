@@ -70,7 +70,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 EXIT_OK, EXIT_USAGE, EXIT_NO_PLAN = 0, 2, 3
-ASCII_GLYPHS = {"█": "#", "░": ".", "└": "`", "…": "..."}  # for a terminal that cannot show the bar glyphs
+ASCII_GLYPHS = {"·": "-", "└": "`", "…": "..."}  # for a terminal that cannot show them
 PLAN_DIRS = ("plan", "plans", ".plan", "docs/plan", "docs/plans")
 PLAN_ROOT_FILES = ("ROADMAP.md", "PLAN.md")
 PLAN_SUFFIXES = (".md", ".markdown")
@@ -84,7 +84,6 @@ WINDOW_DAYS = 14              # calendar days the pace is measured over
 MIN_POINTS = 3                # leaves that must have landed in the window for an estimate
 LOG_LIMIT = 200000            # commits read from the default branch
 RANGE_LIMIT = 500             # leaves a commit range such as T4-T6 may expand to
-BAR_CELLS = 10
 NAME_WIDTH = 48               # item names are cut to this width in the text table
 LIST_LIMIT = 5                # entries per list in the text output
 ROW_LIMIT = 12                # program rows shown under one milestone
@@ -807,10 +806,8 @@ def build_report(root: Path, overrides: Sequence[str] = (), focus: Optional[str]
 
 # ------------------------------------------------------------------------------------------------------- text
 
-def bar(done: int, total: int) -> str:
-    filled = BAR_CELLS * done // total if total else 0
-    percent = 100 * done // total if total else 0
-    return "█" * filled + "░" * (BAR_CELLS - filled) + f" {percent}%"
+def share(done: int, total: int) -> str:
+    return f"{done}/{total} · {100 * done // total if total else 0}%"
 
 
 def label(item: Dict[str, Any], owner: bool = False) -> str:
@@ -833,7 +830,7 @@ def estimate_cell(item: Dict[str, Any]) -> str:
 
 
 def table_row(item: Dict[str, Any], indent: str = "", owner: bool = False) -> Tuple[str, str, str, str]:
-    return (indent + label(item, owner), bar(item["done"], item["leaves"]), clean(item["status"]) or "-",
+    return (indent + label(item, owner), share(item["done"], item["leaves"]), clean(item["status"]) or "-",
             estimate_cell(item))
 
 
@@ -857,8 +854,9 @@ def default_rows(report: Dict[str, Any], by_id: Dict[str, Dict[str, Any]]) -> Li
     finished = [r for r in roots if r["status"] == "done"]
     rows: List[Tuple[str, str, str, str]] = []
     if finished:
+        total = sum(r["leaves"] for r in finished)
         ids = ", ".join(str(r["id"]) for r in finished[:LIST_LIMIT]) + (", ..." if len(finished) > LIST_LIMIT else "")
-        rows.append((f"{plural(len(finished), 'finished milestone')} ({ids})", bar(1, 1), "done", "-"))
+        rows.append((f"{plural(len(finished), 'finished milestone')} ({ids})", share(total, total), "done", "-"))
     for root in (r for r in roots if r["status"] != "done"):
         rows.append(table_row(root))
         if root["done"] or set(root["counts"]) & {"running", "review", "blocked"}:
@@ -1014,7 +1012,7 @@ def main(argv: Optional[Sequence[str]] = None, now: Optional[datetime.datetime] 
     text = json.dumps(report, indent=1) if args.json else render_text(report)
     try:
         print(text)
-    except UnicodeEncodeError:  # a terminal without the bar glyphs
+    except UnicodeEncodeError:  # a terminal without these glyphs
         print(text.translate(str.maketrans(ASCII_GLYPHS)).encode("ascii", "replace").decode("ascii"))
     return EXIT_OK
 

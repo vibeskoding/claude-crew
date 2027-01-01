@@ -60,7 +60,7 @@ GUARD_DIR = "claude-crew"                   # runtime folder in the config dir: 
 # Written in this order: crew_guard.py, which every tool call runs, comes after all it loads.
 GUARD_FILES = ("guard_lazy.py", "guard_lexer.py", "guard_options.py", "guard_paths.py", "guard_vars.py", "guard_moves.py", "guard_repo.py",
                "guard_cache.py", "ccrew.py", "permissions.json", "update.py", "sessions.py", "agent_watch.py",
-               "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py", "prefs.py", "redact.py", "guard_core.py", "crew_guard.py")
+               "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "crewoff.py", "prefs.py", "todo_core.py", "todo.py", "redact.py", "guard_core.py", "crew_guard.py")
 GUARD_CORE = "guard_core.py"                # the guard itself; a runtime folder without it has no use for a cache
 GUARD_CACHES = "guard-*.cache"              # its compiled code, in the runtime folder of the user's config (guard_cache.py)
 GUARD_CACHE_TIMEOUT_S = 60
@@ -75,7 +75,21 @@ CREWOFF_HOOK_TIMEOUT_S = 10
 PREFS_MARK = "prefs.py"                     # identifies the profile's PreToolUse hook on the subagent tool in settings
 PREFS_MATCHER = "Agent|Task"                # prefs.py agent fills a missing model or effort of a claude-crew agent
 PREFS_HOOK_TIMEOUT_S = 10
-FAIL_OPEN = " || exit 0"                   # ends the profile hook command: a missing script never blocks a spawn
+TODO_MARK = "todo.py"                       # identifies the live progress hooks and status line in settings
+TODO_HOOKS = (("UserPromptSubmit", "prompt"), ("PostToolBatch", "tick"), ("Stop", "stop"))  # event -> todo.py verb
+TODO_HOOK_TIMEOUT_S = 10
+TODO_ALLOW_RULE = "Bash(ccrew todo:*)"      # with the todo.py form next to it: no prompt for a progress update
+STATUSLINE_STORE = "statusline.json"        # <runtime>/statusline.json: the user's own status line, which todo.py's runs
+STATUSLINE_STORE_MODE = 0o600               # todo.py runs the command it holds only when no one else can read or write it
+BAND_DIR = "band"                           # <runtime>/band: a marketplace folder with the mod that draws the progress
+BAND_FILES = (".claude-plugin/marketplace.json", "ccrew-progress/.claude-plugin/plugin.json",
+              "ccrew-progress/hooks/hooks.json", "ccrew-progress/hooks/register.js")  # its tests are not installed
+BAND_MARKETPLACE = "claude-crew-band"
+BAND_PLUGIN_ID = f"ccrew-progress@{BAND_MARKETPLACE}"
+BAND_CLI_TIMEOUT_S = 60
+BAND_MIN_CLAUDE = (2, 1, 287)               # the first Claude Code that runs mods
+BAND_VERSION_TIMEOUT_S = 5
+FAIL_OPEN = " || exit 0"                   # ends the profile and progress hook commands: a missing script never blocks
 ASK_GATE_MATCHER = "AskUserQuestion"        # the tool decide.py ask-gate nudges in auto mode
 WATCH_MARK = "agent_watch.py"               # identifies the agent watchdog's PostToolUse and SubagentStop hooks in settings
 WATCH_MATCHER = "Agent|Task"                # the subagent tool (Task is its former name)
@@ -102,7 +116,7 @@ LEGACY_PERMISSIONS = {"deny": ("Read(./.env)", "Read(./.env.*)"), "ask": ("Bash(
 NOT_RESOURCE_CLIS = {"core-read", "rm", "dd", "find", "read-by-options", "chmod", "kill", "sudo", "perl", "crontab",
                      "systemctl", "service", "yq", "shell-builtins", "curl", "wget", "httpie",
                      "ccrew", "update.py", "sessions.py", "agent_watch.py", "cleanup.py", "progress.py", "decide.py", "gpu.py",
-                     "prefs.py"}
+                     "prefs.py", "todo.py"}
 AGENT_TEAMS_ENV = "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"
 AGENT_TEAMS_OFF = "Agent teams (experimental) off."
 CAP_FLAGS = {"max_agents": "--max-agents", "max_heavy_jobs": "--max-heavy-jobs"}
@@ -280,6 +294,15 @@ def dump_json(value) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False) + "\n"
 
 
+def stored_status_line(data):
+    """The user's own status line in the bytes of <runtime>/statusline.json, or None when there is none to read."""
+    try:
+        body = json.loads(data.decode("utf-8-sig")) if data is not None else None
+    except ValueError:
+        return None
+    return get_as(body, "original", dict)
+
+
 def canonical(value) -> str:
     """A hashable, order-independent key for any JSON value."""
     return json.dumps(value, sort_keys=True, ensure_ascii=False)
@@ -322,6 +345,11 @@ def with_newline(text: str, newline: str) -> str:
 
 
 # ---------------------------------------------------------------- file operations
+
+def has_mode(path: Path, mode) -> bool:
+    """True when `path` has the file mode asked for; none asked for, or a system without POSIX modes, counts as yes."""
+    return mode is None or os.name != "posix" or stat.S_IMODE(path.stat().st_mode) == mode
+
 
 def default_file_mode() -> int:
     mask = os.umask(0)
@@ -758,12 +786,19 @@ class Layout:
         return f'"{hook_python()}" -I "{self.runtime / CREWOFF_MARK}" {verb}'
 
     def prefs_command(self) -> str:
-        """The PreToolUse hook on the subagent tool that applies the profile; it never blocks and never decides. A missing
-        script makes Python exit 2, which Claude Code treats as a block, so the command ends in `|| exit 0` (sh and cmd);
-        only this hook gets it: the guard's command stays fail-closed."""
+        """The PreToolUse hook on the subagent tool that applies the profile; it never blocks and never decides."""
+        return self.fail_open_command(PREFS_MARK, "agent")
+
+    def fail_open_command(self, script: str, verb: str) -> str:
+        """A hook that must never block. A missing script makes Python exit 2, which Claude Code treats as a block, so the
+        command ends in `|| exit 0` (sh and cmd); the guard's command stays fail-closed."""
         if self.scope == "project":
-            return f'python3 -I "$CLAUDE_PROJECT_DIR/.claude/{GUARD_DIR}/{PREFS_MARK}" agent{FAIL_OPEN}'
-        return f'"{hook_python()}" -I "{self.runtime / PREFS_MARK}" agent{FAIL_OPEN}'
+            return f'python3 -I "$CLAUDE_PROJECT_DIR/.claude/{GUARD_DIR}/{script}" {verb}{FAIL_OPEN}'
+        return f'"{hook_python()}" -I "{self.runtime / script}" {verb}{FAIL_OPEN}'
+
+    def statusline_command(self) -> str:
+        """The status line of a global install: todo.py runs the user's own one and adds the progress rows."""
+        return f'"{hook_python()}" -I "{self.runtime / TODO_MARK}" line'
 
     def watch_command(self) -> str:
         """The PostToolUse hook that reminds the orchestrator to watch its background agents; never blocks."""
@@ -896,7 +931,7 @@ class Lock:
 # ---------------------------------------------------------------- planning
 
 class Action:
-    def __init__(self, kind: str, rel: str, data=None, note: str = "", dest=None, link=None, unit=None) -> None:
+    def __init__(self, kind: str, rel: str, data=None, note: str = "", dest=None, link=None, unit=None, mode=None) -> None:
         self.kind = kind  # create | update | unchanged | conflict | remove | mkdir
         self.rel = rel
         self.data = data
@@ -904,6 +939,7 @@ class Action:
         self.dest = dest  # the path written: the resolved file for a symlink
         self.link = link
         self.unit = unit
+        self.mode = mode  # the file mode to set; None keeps the existing one
 
     def as_dict(self) -> dict:
         out = {"kind": self.kind, "path": self.rel, "note": self.note}
@@ -997,6 +1033,8 @@ class Planner:
         self.skill_overrides = []  # skills whose skillOverrides entry this installer added
         self.notices = set(get_as(self.prev, "notices", list, []))  # one-time notes already shown (kept in the manifest)
         self.linked = []  # files of the previous install reached through a symlink: never removed
+        self.claude = None  # the `claude` command that can register the progress band, set by build_plan
+        self.register_band = self.new_band = False  # the band needs the CLI; this run is the first to enable it
         self.selected_agents, self.selected_skills = [], []
         self.permissions = getattr(args, "permissions", None) or get_as(self.prev, "permissions", str)
         self.update_state = read_update_state(lay)
@@ -1006,14 +1044,14 @@ class Planner:
     def target(self, path: Path) -> Target:
         return Target(self.lay, path)
 
-    def add(self, tgt: Target, desired: bytes, note: str = "", unit=None) -> None:
+    def add(self, tgt: Target, desired: bytes, note: str = "", unit=None, mode=None) -> None:
         if tgt.data is None:
             kind = "create"
-        elif tgt.data == desired:
+        elif tgt.data == desired and has_mode(tgt.dest, mode):
             kind = "unchanged"
         else:
             kind = "update"
-        self.actions.append(Action(kind, tgt.rel, None if kind == "unchanged" else desired, note, tgt.dest, tgt.link, unit))
+        self.actions.append(Action(kind, tgt.rel, None if kind == "unchanged" else desired, note, tgt.dest, tgt.link, unit, mode))
         if tgt.link and kind != "unchanged":
             verb = "writes" if self.args.dry_run else "wrote"
             self.notes.append(f"{verb} through symlink {tgt.rel} -> {self.lay.show(tgt.dest)}")
@@ -1215,9 +1253,10 @@ class Planner:
         self.add(tgt, dump_json(self.finish_settings(tgt, template)).encode("utf-8"))
 
     def finish_settings(self, tgt: Target, merged: dict) -> dict:
-        """Register the guard, updater, decision-mode, crew-switch, profile, and agent-watch hooks exactly once, keeping every
-        other hook; after a claude-crew install, drop the v0.2 rules. The profile hook (prefs.py, matcher Agent|Task) has no
-        `onFailure`: it fails open and never decides. Its SessionStart lines come from the decision-mode hook."""
+        """Register the guard, updater, decision-mode, crew-switch, profile, agent-watch, and live progress hooks exactly
+        once, keeping every other hook; after a claude-crew install, drop the v0.2 rules. The profile hook (prefs.py,
+        matcher Agent|Task) has no `onFailure`: it fails open and never decides. Its SessionStart lines come from the
+        decision-mode hook. Live progress also gets its allow rules and, in a global install, a place to show."""
         out = dict(merged)
         perms = get_as(out, "permissions", dict)
         if self.prev and perms is not None:
@@ -1273,6 +1312,9 @@ class Planner:
         hooks["PostToolUse"] = posts
         hooks["SubagentStop"] = without_mark(get_as(hooks, "SubagentStop", list, []), WATCH_MARK) + [
             {"hooks": [{"type": "command", "command": self.lay.stop_command(), "timeout": WATCH_HOOK_TIMEOUT_S}]}]
+        for event, verb in TODO_HOOKS:
+            hooks[event] = without_mark(get_as(hooks, event, list, []), TODO_MARK) + [{"hooks": [
+                {"type": "command", "command": self.lay.fail_open_command(TODO_MARK, verb), "timeout": TODO_HOOK_TIMEOUT_S}]}]
         out["hooks"] = hooks
         env = out.get("env")
         name, mark = RETIRED_PREFIX
@@ -1282,7 +1324,102 @@ class Planner:
             hooks[event] = without_mark(groups, mark) if isinstance(groups, list) else groups
             if not hooks[event]:
                 del hooks[event]
-        return self.override_skills(tgt, out)
+        prefs = load_source_module(self.src.root / "install" / "guard" / "prefs.py", "claude_crew_prefs_source")
+        out = self.allow_progress_updates(tgt, out, prefs)
+        return self.override_skills(tgt, self.show_progress(tgt, out, prefs))
+
+    # Complexity: O(n) for n entries of permissions.allow.
+    def allow_progress_updates(self, tgt: Target, settings: dict, prefs) -> dict:
+        """Add the allow rules for `ccrew todo` and todo.py, each once, keeping every entry; crew-guard still judges
+        `every`. A project's settings are committed, so its todo.py rule is relative to the project root."""
+        script = (prefs.PROJECT_TODO_COMMAND if self.lay.scope == "project"
+                  else prefs.script_command(self.lay.runtime.resolve()))
+        permissions = settings.get("permissions", {})
+        allow = permissions.get("allow", []) if isinstance(permissions, dict) else None
+        if not isinstance(allow, list):
+            self.notes.append(f"{tgt.rel}: permissions.allow is not a list, so no allow rule for ccrew todo was added; "
+                              "Claude Code asks before each progress update.")
+            return settings
+        missing = [rule for rule in (TODO_ALLOW_RULE, f"Bash({script}:*)") if rule not in allow]
+        if not missing:
+            return settings
+        return dict(settings, permissions=dict(permissions, allow=allow + missing))
+
+    def show_progress(self, tgt: Target, settings: dict, prefs) -> dict:
+        """A global install shows the progress in the band mod above the prompt and leaves the user's status line alone;
+        where the band cannot be enabled, in the status line. A project install does neither."""
+        if self.lay.scope != "global":
+            return settings
+        core = load_source_module(self.src.root / "install" / "guard" / "todo_core.py", "claude_crew_todo_source")
+        banded = self.enable_band(tgt, settings, prefs)
+        if banded is None:
+            return self.wrap_status_line(tgt, settings, prefs, core)
+        return self.unwrap_status_line(tgt, banded, core)
+
+    # Complexity: O(n) for the bytes of the CLI's plugin record.
+    def enable_band(self, tgt: Target, settings: dict, prefs):
+        """The settings with the progress band enabled, or None when it cannot be: the user disabled it, a settings value
+        has an unexpected type, or there is no `claude` command new enough to register it with. One that is set up stays."""
+        plugins, markets = settings.get("enabledPlugins", {}), settings.get("extraKnownMarketplaces", {})
+        if not isinstance(plugins, dict) or not isinstance(markets, dict):
+            self.notes.append(f"{tgt.rel}: enabledPlugins or extraKnownMarketplaces is not an object, so the progress band "
+                              "was not enabled.")
+            return None
+        enabled = plugins.get(BAND_PLUGIN_ID)
+        if enabled is False:
+            self.notes.append(f"{tgt.rel}: you disabled the progress band ({BAND_PLUGIN_ID}); it stays disabled.")
+            return None
+        if not (enabled is True and band_registered(self.lay.config)):
+            if self.claude and self.runs_mods(prefs):
+                self.register_band, self.new_band = True, enabled is not True
+            elif enabled is not True:
+                return None
+        source = {"source": {"source": "directory", "path": str(self.lay.runtime / BAND_DIR)}}
+        return dict(settings, extraKnownMarketplaces=dict(markets, **{BAND_MARKETPLACE: source}),
+                    enabledPlugins=dict(plugins, **{BAND_PLUGIN_ID: True}))
+
+    def runs_mods(self, prefs) -> bool:
+        """True when the `claude` command says it is new enough for the band mod; a note says why not."""
+        version = prefs.claude_version(self.claude, BAND_VERSION_TIMEOUT_S)
+        if version is not None and version >= BAND_MIN_CLAUDE:
+            return True
+        said = ".".join(map(str, version)) if version else "no readable version"
+        self.notes.append(f"The progress band needs Claude Code {'.'.join(map(str, BAND_MIN_CLAUDE))} or later and "
+                          f"`claude --version` gave {said}; live progress shows in the status line.")
+        return False
+
+    def unwrap_status_line(self, tgt: Target, settings: dict, core) -> dict:
+        """The user's own status line returns when the band takes over from a wrapped one."""
+        if not core.runs_todo(settings.get("statusLine")):
+            return settings
+        original = core.stored_original(str(self.lay.runtime / STATUSLINE_STORE))
+        if original is core.KEEP:
+            self.notes.append(f"{tgt.rel}: {STATUSLINE_STORE} is missing or broken, so statusLine still runs todo.py next "
+                              "to the progress band; set your own statusLine again.")
+            return settings
+        if original is None:
+            return {key: value for key, value in settings.items() if key != "statusLine"}
+        return dict(settings, statusLine=original)
+
+    def wrap_status_line(self, tgt: Target, settings: dict, prefs, core) -> dict:
+        """The progress in the status line: todo.py runs the user's own one, kept in <runtime>/statusline.json, and adds
+        the rows. Nothing changes while the updates are off globally or when statusLine is not an object."""
+        current = settings.get("statusLine")
+        if "statusLine" in settings and not isinstance(current, dict):
+            self.notes.append(f"{tgt.rel}: statusLine is not an object, so it was left as it is; live progress shows in "
+                              "the chat only.")
+            return settings
+        seconds = prefs.global_value("todo_every", self.lay.global_config / prefs.PREFS_FILE)
+        if not seconds:
+            return settings
+        store = self.target(self.lay.runtime / STATUSLINE_STORE)
+        wrapped, original = core.wrapped_statusline(current, self.lay.statusline_command(), seconds,
+                                                    stored_status_line(store.data))
+        # KEEP: it already runs todo.py, so the stored status line stays as it is, with the mode todo.py asks for.
+        data = store.data if original is core.KEEP else dump_json({"original": original}).encode("utf-8")
+        if data is not None:
+            self.add(store, data, mode=STATUSLINE_STORE_MODE)
+        return dict(settings, statusLine=wrapped)
 
     # Complexity: O(S log S) time and O(S) space for S skill names.
     def override_skills(self, tgt: Target, settings: dict) -> dict:
@@ -1400,7 +1537,10 @@ class Planner:
                 files.append((lay.skills_dir / path.relative_to(src.root / "skills"), data))
             units.append((f"skill {skill}", files))
         guard = src.root / "install" / "guard"
-        units.append(("guard", [(lay.runtime / name, (guard / name).read_bytes()) for name in GUARD_FILES]))
+        runtime_files = [(lay.runtime / name, (guard / name).read_bytes()) for name in GUARD_FILES]
+        if lay.scope == "global":  # the progress band is a plugin of the user's own configuration
+            runtime_files += [(lay.runtime / BAND_DIR / name, (guard / BAND_DIR / name).read_bytes()) for name in BAND_FILES]
+        units.append(("guard", runtime_files))
         return units
 
     def plan_units(self, units, prev_files: dict) -> set:
@@ -1618,6 +1758,87 @@ def drop_guard_caches(record: dict) -> None:
             pass
 
 
+# ---------------------------------------------------------------- the progress band (a plugin that Claude Code manages)
+
+def find_claude():
+    """The `claude` command on PATH, or None."""
+    return shutil.which("claude")
+
+
+def claude_env(config: Path) -> dict:
+    """The environment in which `claude plugin` uses the configuration folder `config`."""
+    env = dict(os.environ)
+    current = env.get("CLAUDE_CONFIG_DIR")
+    if current and Path(current).expanduser().resolve() == config:
+        return env
+    if config == (Path.home() / ".claude").resolve():
+        env.pop("CLAUDE_CONFIG_DIR", None)  # the default folder: set, the CLI would keep its state somewhere else
+    else:
+        env["CLAUDE_CONFIG_DIR"] = str(config)
+    return env
+
+
+def run_plugin_commands(claude: str, config: Path, commands) -> str:
+    """Run `claude plugin ...` commands in turn; "" when all succeeded, else what the first failing one said. The CLI
+    rewrites settings.json, which the installer's plan and backup describe, so its bytes are put back; the CLI's own
+    records under plugins/ stay."""
+    settings = (config / "settings.json").resolve()
+    before, failure = read_bytes(settings), ""
+    try:
+        for command in commands:
+            try:
+                done = subprocess.run([claude, "plugin", *command, "--json"], capture_output=True, text=True,
+                                      stdin=subprocess.DEVNULL, env=claude_env(config), cwd=str(config),
+                                      timeout=BAND_CLI_TIMEOUT_S)
+            except (OSError, subprocess.SubprocessError) as exc:
+                failure = failure or str(exc)
+                continue
+            if done.returncode != 0:
+                said = (done.stdout.strip() or done.stderr.strip()).splitlines()
+                failure = failure or (said[-1][:300] if said else f"exit code {done.returncode}")
+    finally:
+        if before is not None and read_bytes(settings) != before:
+            write_atomic(settings, before)
+    return failure
+
+
+def enable_band(claude: str, config: Path) -> str:
+    source = str(config / GUARD_DIR / BAND_DIR)
+    return run_plugin_commands(claude, config, [["marketplace", "add", source], ["install", BAND_PLUGIN_ID]])
+
+
+def band_registered(config: Path) -> bool:
+    data = read_bytes(config / "plugins" / "installed_plugins.json")
+    return data is not None and f'"{BAND_PLUGIN_ID}"'.encode("utf-8") in data
+
+
+def remove_band(claude: str, config: Path) -> None:
+    """Best effort: a part that is not there makes its command fail, which is fine. The plugin cache is only ours."""
+    run_plugin_commands(claude, config, [["uninstall", BAND_PLUGIN_ID], ["marketplace", "remove", BAND_MARKETPLACE]])
+    shutil.rmtree(str(config / "plugins" / "cache" / BAND_MARKETPLACE), ignore_errors=True)
+
+
+def record_band(backup: Path) -> None:
+    """Note in the backup that its run enabled the band, so a restore disables it again."""
+    path = backup / "MANIFEST.json"
+    record = json.loads(path.read_bytes().decode("utf-8-sig"))
+    record["band"] = True
+    write_atomic(path, (json.dumps(record, indent=2) + "\n").encode("utf-8"))
+
+
+def restore_band(record: dict, result: dict) -> None:
+    """Before the files go back: disable the band that the restored run had enabled."""
+    if record.get("band") is not True:
+        return
+    config, claude = Path(record["base"]), find_claude()
+    if claude and not result["dry_run"]:
+        remove_band(claude, config)
+    if result["dry_run"]:
+        result["notes"].append(f"Will disable the progress band ({BAND_PLUGIN_ID}) with the claude command.")
+    elif band_registered(config):
+        result["notes"].append(f"The progress band is still registered; run: claude plugin uninstall {BAND_PLUGIN_ID}")
+
+
 # ---------------------------------------------------------------- apply and restore
 
 def backup_name(lay: Layout, stamp: str) -> str:
@@ -1680,7 +1901,7 @@ def apply_action(lay: Layout, a: Action) -> None:
     if a.kind == "mkdir":
         a.dest.mkdir(parents=True, exist_ok=True)
     elif a.kind in ("create", "update"):
-        write_atomic(a.dest, a.data)
+        write_atomic(a.dest, a.data, a.mode)
     elif a.kind == "remove":
         a.dest.unlink()
         prune_empty_dirs(a.dest.parent, (lay.agents_dir, lay.skills_dir, lay.config, lay.base), lay.base)
@@ -1925,6 +2146,7 @@ def restore(backup: Path, dry_run: bool = False) -> dict:
     result = {"backup": str(backup), "dry_run": dry_run, "restored": [], "saved": [], "parked": [], "kept": [],
               "unchanged": [], "notes": [], "saved_in": None, "parked_in": None}
     parks, writes = plan_restore(backup, record, result)
+    restore_band(record, result)
     n = next_restore_number(backup, record)
     saves = [w for w in writes if w["save"] is not None]
     result["saved_in"] = str(backup / f"pre-restore-{n}.zip") if saves else None
@@ -2260,16 +2482,34 @@ def run_install(args, src: Source, state: dict) -> int:
     mode, profile, categories, agent_teams = resolve_choices(args, src, prev, lay.has_existing_setup())
     machine, machine_notes = resolve_machine(prev, max_agents, max_heavy_jobs)
 
-    planner = Planner(src, lay, args, machine, prev)
-    planner.notes.extend(machine_notes)
-    planner.plan(mode, profile, categories, agent_teams)
-    planner.plan_manifest(args.scope, profile, categories, agent_teams)
+    def build_plan(claude) -> Planner:
+        planner = Planner(src, lay, args, machine, prev)
+        planner.claude = claude
+        planner.notes.extend(machine_notes)
+        planner.plan(mode, profile, categories, agent_teams)
+        planner.plan_manifest(args.scope, profile, categories, agent_teams)
+        return planner
+
+    planner = build_plan(find_claude() if lay.scope == "global" else None)
+    if args.dry_run and planner.register_band:
+        planner.notes.append(f"Would enable the progress band with the claude command ({BAND_PLUGIN_ID}).")
     if not args.dry_run:
         created = [lay.rel(lay.config)] if lock.created_config and lay.config != lay.base else []
         if lay.scope == "global" and not lay.runtime.exists():
             created.append(lay.rel(lay.runtime))  # the next line makes it
         cache_note = write_guard_cache(lay, src, src.root / "install" / "guard")  # before the files change: no call finds them without it
         state["backup"] = apply(lay, planner.actions, local_stamp(), created)
+        added_band = planner.register_band and planner.new_band and state["backup"]
+        if added_band:
+            record_band(state["backup"])  # before the CLI runs: a restore after an interruption disables the band too
+        failure = enable_band(planner.claude, lay.config) if planner.register_band else ""
+        if failure and added_band:
+            restore(state["backup"])  # back to how it was, then the same run without the band: that backup counts
+            planner = build_plan(None)
+            state["backup"] = apply(lay, planner.actions, local_stamp(), created)
+        if failure:
+            planner.notes.append(f"The progress band could not be enabled ({failure}); live progress shows in the status "
+                                 "line where there is no band.")
         if lay.scope == "global" and any(a.kind == "conflict" and a.unit == "guard" for a in planner.actions):
             # The user's own version of the guard stays. Not for a project: its files may be a stranger's, and their hash, which
             # is no signature, could be made to equal that of the user's own guard, whose hook would then run their code.
@@ -2287,7 +2527,11 @@ def run_install(args, src: Source, state: dict) -> int:
 
 def load_watch_module(path: Path):
     """The agent watchdog of the source being installed, loaded only for its read-only process-table helpers."""
-    name = "claude_crew_agent_watch_source"
+    return load_source_module(path, "claude_crew_agent_watch_source")
+
+
+def load_source_module(path: Path, name: str):
+    """A runtime module of the source being installed (never of the target), loaded from its file."""
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module  # dataclasses resolve their annotations through sys.modules

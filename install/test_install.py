@@ -40,6 +40,8 @@ SOURCE = SCRATCH / f"source-{os.getpid()}"
 CATALOG_PARTS = ("agents", "skills", "templates", "install", ".claude-plugin")
 PLUS7 = datetime.datetime(2026, 11, 28, 2, 30, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=7)))     # UTC 2026-11-27
 MINUS5 = datetime.datetime(2026, 11, 27, 21, 15, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-5)))  # UTC 2026-11-28
+# The allow rules a project install adds for live progress (class LiveProgress): relative, so the file holds no path.
+PROJECT_PROGRESS_RULES = ["Bash(ccrew todo:*)", "Bash(python3 .claude/claude-crew/todo.py:*)"]
 
 
 def clean_env(**extra) -> dict:
@@ -51,9 +53,14 @@ def clean_env(**extra) -> dict:
 
 
 def setUpModule():
+    # The installer must never reach the real `claude` of this machine; the band tests put their own in its place.
+    patcher = mock.patch.object(install, "find_claude", return_value=None)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
     shutil.rmtree(str(SOURCE), ignore_errors=True)
     for rel in CATALOG_PARTS:
-        shutil.copytree(str(REPO / rel), str(SOURCE / rel), ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        shutil.copytree(str(REPO / rel), str(SOURCE / rel),  # a guard cache left by other test runs is not source
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "guard-*.cache"))
 
 
 def tearDownModule():
@@ -303,7 +310,7 @@ class Combine(Base):
         settings = json.loads((self.proj / ".claude/settings.json").read_text())
         self.assertEqual(settings["model"], "opus")
         self.assertEqual(settings["$schema"], "https://example.test/schema.json")
-        self.assertEqual(settings["permissions"]["allow"], ["Bash(pnpm test)"])
+        self.assertEqual(settings["permissions"]["allow"], ["Bash(pnpm test)", *PROJECT_PROGRESS_RULES])
         self.assertEqual(settings["permissions"]["deny"], ["Read(./.env)"])  # the user's own rule; no earlier claude-crew install
         self.assertNotIn("ask", settings["permissions"])
         self.assertEqual(len(guard_entries(settings)), 1)
@@ -366,7 +373,7 @@ class Replace(Base):
         self.run_cli("--mode", "replace", "--profile", "minimal")
         settings = json.loads((self.proj / ".claude/settings.json").read_text())
         self.assertEqual(settings["$schema"], "https://json.schemastore.org/claude-code-settings.json")
-        self.assertEqual(settings["permissions"]["allow"], ["Bash(ls)"])
+        self.assertEqual(settings["permissions"]["allow"], ["Bash(ls)", *PROJECT_PROGRESS_RULES])
 
     def test_narrower_reinstall_removes_only_unmodified_installed_files(self):
         self.run_cli("--profile", "full", "--categories", "product,agent-platform")
@@ -1377,13 +1384,13 @@ class Guard(Base):
         code, out = self.run_cli()
         self.assertEqual(code, 0)
         perms = self.settings()["permissions"]
-        self.assertEqual(perms, {"deny": ["Read(./secrets/**)"], "allow": ["Bash(make)"]})
+        self.assertEqual(perms, {"deny": ["Read(./secrets/**)"], "allow": ["Bash(make)", *PROJECT_PROGRESS_RULES]})
         self.assertTrue(any("removed the v0.2 rules" in n for n in out["notes"]))
 
     def test_same_rules_without_an_earlier_install_are_the_users(self):  # true negative
         self.write(".claude/settings.json", json.dumps({"permissions": {"ask": ["Bash(git push *)"]}}))
         self.run_cli("--mode", "combine", "--profile", "minimal")
-        self.assertEqual(self.settings()["permissions"], {"ask": ["Bash(git push *)"]})
+        self.assertEqual(self.settings()["permissions"], {"ask": ["Bash(git push *)"], "allow": PROJECT_PROGRESS_RULES})
 
     def test_gitignore_keeps_the_personal_mode_file_out(self):
         self.run_cli("--profile", "minimal")
@@ -2460,6 +2467,498 @@ class ProfileHook(Base):
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertTrue(json.loads(done.stdout)["hookSpecificOutput"]["updatedInput"]["effort"])  # balanced
         self.assertEqual(state.read_text(encoding="utf-8"), "{ not json")  # never overwritten by the hook
+
+
+class ProgressBase(Base):
+    """A global and a project install seen through their settings, and the installed runtime run from there."""
+
+    EVENTS = (("UserPromptSubmit", "prompt"), ("PostToolBatch", "tick"), ("Stop", "stop"))
+    MINE = {"type": "command", "command": "my-status.sh", "padding": 2, "hideVimModeIndicator": True}
+
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in ("CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR", "CLAUDE_CREW_CACHE"):
+            os.environ.pop(name, None)  # nothing in this class may reach the developer's own config
+        self.config = self.home.resolve() / ".claude"
+
+    def settings(self, scope: str = "global") -> dict:
+        root = self.config if scope == "global" else self.proj / ".claude"
+        return json.loads((root / "settings.json").read_text())
+
+    def user_settings(self, data: dict, scope: str = "global") -> Path:
+        root = self.config if scope == "global" else self.proj / ".claude"
+        return self.write("settings.json", json.dumps(data, indent=2) + "\n", root=root)
+
+    def install(self, scope: str = "global") -> dict:
+        code, out = self.run_cli("--mode", "combine", "--profile", "minimal", scope=scope)
+        self.assertEqual(code, 0, out)
+        return out
+
+    def global_rules(self) -> list:
+        return ["Bash(ccrew todo:*)", f'Bash(python3 "{self.config / "claude-crew" / "todo.py"}":*)']
+
+    def wrapper(self, refresh: int, **kept) -> dict:
+        command = f'"{install.hook_python()}" -I "{self.config / "claude-crew" / "todo.py"}" line'
+        return dict(kept, type="command", command=command, refreshInterval=refresh)
+
+    def stored(self):
+        return json.loads((self.config / "claude-crew" / "statusline.json").read_text())
+
+    def run_installed(self, root: Path, script: str, *args, stdin: str = "") -> subprocess.CompletedProcess:
+        env = clean_env(HOME=str(self.home), CLAUDE_CONFIG_DIR=str(self.config), CLAUDE_CREW_CACHE=str(self.tmp / "cache"),
+                        CLAUDE_PROJECT_DIR=str(self.proj), CLAUDE_CODE_SESSION_ID="s1", PATH="/usr/bin:/bin")
+        return subprocess.run([sys.executable, "-I", str(root / "claude-crew" / script), *args], input=stdin,
+                              capture_output=True, text=True, env=env, cwd=str(self.proj), timeout=60)
+
+    def every(self, value: str) -> None:
+        done = self.run_installed(self.config, "ccrew.py", "todo", "every", value, "--global")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def todo_hooks(self, settings: dict, event: str) -> list:
+        return [e for e in settings["hooks"][event] if any("todo.py" in h["command"] for h in e["hooks"])]
+
+
+class LiveProgress(ProgressBase):
+    """Live progress (todo.py): three hooks registered once per scope, the allow rules that keep an update free of prompts,
+    and, in a global install without a `claude` command for the band, the status line that wraps the user's own one and
+    gives it back."""
+
+    def test_each_hook_is_registered_once_and_never_blocks(self):
+        for scope in ("project", "global"):
+            self.install(scope)
+            code, out = self.run_cli(scope=scope)
+            self.assertEqual((code, set(out["counts"])), (0, {"unchanged"}), scope)
+            for event, verb in self.EVENTS:
+                script = (f'python3 -I "$CLAUDE_PROJECT_DIR/.claude/claude-crew/todo.py"' if scope == "project"
+                          else f'"{install.hook_python()}" -I "{self.config / "claude-crew" / "todo.py"}"')
+                with self.subTest(scope=scope, event=event):
+                    self.assertEqual(self.todo_hooks(self.settings(scope), event),
+                                     [{"hooks": [{"type": "command", "command": f"{script} {verb} || exit 0", "timeout": 10}]}])
+        for name in ("todo.py", "todo_core.py"):
+            self.assertTrue((self.proj / ".claude/claude-crew" / name).is_file(), name)
+            self.assertIn(name, install.GUARD_FILES)
+
+    def test_other_peoples_hooks_stay_and_a_stale_progress_hook_is_replaced(self):
+        mine = {"type": "command", "command": "python3 /home/u/hooks/check_todo.py"}
+        stale = {"type": "command", "command": 'python3 "/old/place/claude-crew/todo.py" tick'}
+        self.user_settings({"hooks": {event: [{"hooks": [mine, stale]}] for event, _ in self.EVENTS}})
+        self.install()
+        for event, verb in self.EVENTS:
+            commands = [h["command"] for e in self.settings()["hooks"][event] for h in e["hooks"]]
+            with self.subTest(event=event):
+                self.assertIn(mine["command"], commands)
+                self.assertNotIn(stale["command"], commands)
+                self.assertEqual(sum("claude-crew/todo.py" in c for c in commands), 1)
+
+    def test_the_allow_rules_keep_the_users_entries_and_are_added_once(self):
+        for scope, rules in (("project", PROJECT_PROGRESS_RULES), ("global", self.global_rules())):
+            with self.subTest(scope=scope):
+                self.user_settings({"permissions": {"allow": ["Bash(ls)", rules[0]], "deny": ["Bash(curl *)"]}}, scope)
+                self.install(scope)
+                self.install(scope)
+                permissions = self.settings(scope)["permissions"]
+                self.assertEqual(permissions["allow"], ["Bash(ls)", *rules])
+                self.assertEqual(permissions["deny"], ["Bash(curl *)"])
+
+    def test_a_projects_settings_hold_no_path_of_this_machine(self):
+        self.install("project")
+        text = (self.proj / ".claude/settings.json").read_text()
+        self.assertEqual(self.settings("project")["permissions"]["allow"], PROJECT_PROGRESS_RULES)
+        for path in (str(self.proj.resolve()), str(self.home.resolve())):
+            self.assertNotIn(path, text)
+        self.assertNotIn("statusLine", self.settings("project"))
+
+    def test_the_session_context_names_the_command_the_allow_rule_covers(self):
+        # global first: once the project has its own install, the global copy of the SessionStart hook stays quiet
+        for scope, root, command in (("global", self.config, f'python3 "{self.config / "claude-crew" / "todo.py"}"'),
+                                     ("project", self.proj / ".claude", "python3 .claude/claude-crew/todo.py")):
+            with self.subTest(scope=scope):
+                self.install(scope)
+                done = self.run_installed(root, "decide.py", "hook", stdin="{}")
+                context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn(f'run `{command} set "step=3m"', context)
+                self.assertIn(f"Bash({command}:*)", self.settings(scope)["permissions"]["allow"])
+
+    def test_an_allow_list_that_is_not_a_list_is_left_alone_with_a_note(self):
+        self.user_settings({"permissions": {"allow": "Bash(ls)"}})
+        out = self.install()
+        self.assertEqual(self.settings()["permissions"], {"allow": "Bash(ls)"})
+        self.assertTrue(any("permissions.allow is not a list" in note for note in out["notes"]))
+
+    def test_the_status_line_wraps_the_users_own_one_and_off_gives_it_back_exactly(self):
+        self.user_settings({"statusLine": self.MINE})
+        self.install()
+        expected = self.wrapper(60, padding=2, hideVimModeIndicator=True)
+        self.assertEqual(self.settings()["statusLine"], expected)
+        self.assertEqual(self.stored(), {"original": self.MINE})
+        code, out = self.run_cli(scope="global")  # the second run of the same version
+        self.assertEqual((code, set(out["counts"])), (0, {"unchanged"}))
+        self.assertEqual((self.settings()["statusLine"], self.stored()), (expected, {"original": self.MINE}))
+        self.every("off")
+        self.assertEqual(self.settings()["statusLine"], self.MINE)
+        self.install()  # an update while the updates are off leaves it alone
+        self.assertEqual(self.settings()["statusLine"], self.MINE)
+
+    def test_without_a_status_line_of_its_own_off_removes_the_key(self):
+        self.install()
+        self.assertEqual(self.settings()["statusLine"], self.wrapper(60))
+        self.assertEqual(self.stored(), {"original": None})
+        self.install()
+        self.every("off")
+        self.assertNotIn("statusLine", self.settings())
+
+    def test_the_refresh_interval_comes_from_the_users_object_not_from_the_wrapper(self):
+        for own, interval, expected in ((None, "5m", 300), (5, "5m", 5), (900, "30s", 30)):
+            with self.subTest(own=own, interval=interval):
+                mine = dict(self.MINE, **({} if own is None else {"refreshInterval": own}))
+                shutil.rmtree(self.config, ignore_errors=True)
+                self.user_settings({"statusLine": mine})
+                self.install()
+                self.every(interval)
+                self.install()
+                self.assertEqual(self.settings()["statusLine"]["refreshInterval"], expected)
+                self.assertEqual(self.stored(), {"original": mine})
+
+    def test_a_status_line_that_is_not_an_object_is_left_alone_with_a_note(self):
+        for value in ("my-status.sh", ["a"], 5, None):
+            with self.subTest(value=value):
+                shutil.rmtree(self.config, ignore_errors=True)
+                self.user_settings({"statusLine": value})
+                out = self.install()
+                self.assertEqual(self.settings()["statusLine"], value)
+                self.assertTrue(any("statusLine is not an object" in note for note in out["notes"]))
+                self.assertFalse((self.config / "claude-crew" / "statusline.json").exists())
+
+    def test_a_project_install_and_a_switched_off_global_one_do_not_touch_the_status_line(self):
+        self.user_settings({"statusLine": self.MINE}, "project")
+        self.install("project")
+        self.assertEqual(self.settings("project")["statusLine"], self.MINE)
+        self.write("claude-crew/prefs.json", '{"todo_every": 0}', root=self.config)
+        self.user_settings({"statusLine": self.MINE})
+        self.install()
+        self.assertEqual(self.settings()["statusLine"], self.MINE)
+        self.assertFalse((self.config / "claude-crew" / "statusline.json").exists())
+
+    def test_a_restore_gives_back_the_users_settings_and_removes_only_what_the_install_added(self):
+        own = {"statusLine": self.MINE, "permissions": {"allow": ["Bash(ls)"]},
+               "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "my-stop.sh"}]}]}}
+        for switched_off in (False, True):
+            with self.subTest(switched_off=switched_off):
+                shutil.rmtree(self.config, ignore_errors=True)
+                path = self.user_settings(own)
+                before = path.read_bytes()
+                out = self.install()
+                if switched_off:
+                    self.every("off")
+                code, _ = self.restore_cli(out["backup"])
+                self.assertEqual(code, 0)
+                self.assertEqual(path.read_bytes(), before)
+                self.assertFalse((self.config / "claude-crew" / "todo.py").exists())
+                self.assertFalse((self.config / "claude-crew" / "statusline.json").exists())
+
+    def test_an_update_from_an_install_without_live_progress_adds_it_and_is_then_unchanged(self):
+        self.user_settings({"statusLine": self.MINE})
+        self.install()
+        settings = self.settings()
+        settings["statusLine"] = self.MINE
+        del settings["permissions"], settings["hooks"]["PostToolBatch"], settings["hooks"]["Stop"]
+        settings["hooks"]["UserPromptSubmit"] = [e for e in settings["hooks"]["UserPromptSubmit"]
+                                                 if "todo.py" not in json.dumps(e)]
+        self.user_settings(settings)
+        for name in ("todo.py", "todo_core.py", "statusline.json"):
+            (self.config / "claude-crew" / name).unlink()
+        self.install()
+        self.assertEqual(self.settings()["statusLine"], self.wrapper(60, padding=2, hideVimModeIndicator=True))
+        self.assertEqual(self.settings()["permissions"]["allow"], self.global_rules())
+        code, out = self.run_cli(scope="global")
+        self.assertEqual((code, set(out["counts"])), (0, {"unchanged"}))
+
+    @unittest.skipUnless(os.name == "posix", "file modes and the shell are POSIX")
+    def test_the_users_own_status_line_still_shows_after_an_install_with_an_open_umask(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+        self.user_settings({"statusLine": {"type": "command", "command": "echo mine-status"}})
+        self.install()
+        self.assertEqual(stat.S_IMODE((self.config / "claude-crew" / "statusline.json").stat().st_mode), 0o600)
+        shown = self.run_installed(self.config, "todo.py", "line", stdin='{"session_id": "s1"}')
+        self.assertEqual((shown.returncode, shown.stdout.strip()), (0, "mine-status"), shown.stderr)
+
+    def test_the_installed_command_keeps_a_list_and_the_registered_hooks_survive_a_missing_script(self):
+        self.install()
+        done = self.run_installed(self.config, "ccrew.py", "todo", "set", "Write tests=3m")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Write tests", self.run_installed(self.config, "todo.py").stdout)
+        self.assertEqual(self.run_installed(self.config, "todo.py", "tick", stdin='{"session_id": "s1"}').returncode, 0)
+        command = self.todo_hooks(self.settings(), "Stop")[0]["hooks"][0]["command"]
+        (self.config / "claude-crew" / "todo.py").unlink()
+        gone = subprocess.run(command, shell=True, input="{}", capture_output=True, text=True, timeout=60)
+        self.assertEqual((gone.returncode, gone.stdout), (0, ""))
+
+
+FAKE_CLAUDE = r'''
+import json, os, sys, time
+if sys.argv[1:] == ["--version"]:
+    version = os.environ.get("FAKE_CLAUDE_VERSION", "2.1.357 (Claude Code)")
+    if version == "hang":
+        time.sleep(30)
+    print(version)
+    sys.exit(0)
+config = os.environ["CLAUDE_CONFIG_DIR"]  # never the real configuration
+args = [a for a in sys.argv[1:] if a != "--json"]
+with open(os.environ["FAKE_CLAUDE_LOG"], "a") as log:
+    log.write(" ".join(args) + "\n")
+
+def load(name, default):
+    try:
+        with open(os.path.join(config, name)) as fh:
+            return json.load(fh)
+    except OSError:
+        return default
+
+def save(name, data):
+    os.makedirs(os.path.dirname(os.path.join(config, name)), exist_ok=True)
+    with open(os.path.join(config, name), "w") as fh:
+        json.dump(data, fh, sort_keys=True)  # the real CLI re-serialises settings.json
+
+def end(code, **result):
+    print(json.dumps(dict(result, outcome="failed" if code else "ok")))
+    sys.exit(code)
+
+settings = load("settings.json", {})
+markets = load("plugins/known_marketplaces.json", {})
+plugins = load("plugins/installed_plugins.json", {"version": 2, "plugins": {}})
+verb = args[2] if args[1] == "marketplace" else args[1]
+if verb == os.environ.get("FAKE_CLAUDE_FAIL"):
+    settings["half-done"] = True
+    save("settings.json", settings)
+    end(1, failureCode="blocked_by_policy")
+if args[1:3] == ["marketplace", "add"]:
+    with open(os.path.join(args[3], ".claude-plugin", "marketplace.json")) as fh:  # the files must be there first
+        name = json.load(fh)["name"]
+    markets[name] = args[3]
+    settings.setdefault("extraKnownMarketplaces", {})[name] = {"source": {"source": "directory", "path": args[3]}}
+elif args[1] == "install":
+    if args[2].split("@")[1] not in markets:
+        end(1, failureCode="not_configured")
+    settings.setdefault("enabledPlugins", {})[args[2]] = True
+    plugins["plugins"][args[2]] = [{}]
+    save("plugins/cache/claude-crew-band/ccrew-progress/1.0.0/plugin.json", {})
+elif args[1] == "uninstall":
+    if plugins["plugins"].pop(args[2], None) is None:
+        end(1, failureCode="not_installed")
+    settings.get("enabledPlugins", {}).pop(args[2], None)
+elif args[1:3] == ["marketplace", "remove"]:
+    if markets.pop(args[3], None) is None:
+        end(1, failureCode="not_configured")
+    settings.get("extraKnownMarketplaces", {}).pop(args[3], None)
+save("settings.json", settings)
+save("plugins/known_marketplaces.json", markets)
+save("plugins/installed_plugins.json", plugins)
+end(0)
+'''
+
+BAND = "ccrew-progress@claude-crew-band"
+
+
+@unittest.skipUnless(os.name == "posix", "the stand-in for the claude command is a script")
+class ProgressBand(ProgressBase):
+    """A global install with a `claude` command enables the band mod and leaves the user's status line alone; the CLI is
+    a stand-in that writes what the real one writes (settings.json re-serialised, its records under plugins/)."""
+
+    ENABLE = ["plugin marketplace add {band}", f"plugin install {BAND}"]
+    REMOVE = [f"plugin uninstall {BAND}", "plugin marketplace remove claude-crew-band"]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.claude = self.write("bin/claude", f"#!{sys.executable}\n{FAKE_CLAUDE}", root=self.tmp)
+        self.claude.chmod(0o755)
+        self.log = self.tmp / "claude.log"
+        os.environ["FAKE_CLAUDE_LOG"] = str(self.log)
+        self.found = mock.patch.object(install, "find_claude", return_value=str(self.claude))
+        self.found.start()
+        self.addCleanup(mock.patch.stopall)
+        self.band = self.config / "claude-crew" / "band"
+
+    def without_claude(self):
+        return mock.patch.object(install, "find_claude", return_value=None)
+
+    def calls(self) -> list:
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def expected(self, calls: list) -> list:
+        return [call.format(band=self.band) for call in calls]
+
+    def registered(self) -> bool:
+        path = self.config / "plugins" / "installed_plugins.json"
+        return path.exists() and BAND in json.loads(path.read_text())["plugins"]
+
+    def test_a_global_install_enables_the_band_and_leaves_the_status_line_alone(self):
+        self.user_settings({"statusLine": self.MINE})
+        self.install()
+        settings = self.settings()
+        self.assertEqual(settings["enabledPlugins"], {BAND: True})
+        self.assertEqual(settings["extraKnownMarketplaces"],
+                         {"claude-crew-band": {"source": {"source": "directory", "path": str(self.band)}}})
+        self.assertEqual(settings["statusLine"], self.MINE)
+        self.assertFalse((self.config / "claude-crew" / "statusline.json").exists())
+        installed = sorted(p.relative_to(self.band).as_posix() for p in self.band.rglob("*") if p.is_file())
+        self.assertEqual(installed, sorted(install.BAND_FILES))  # the mod's tests stay in the source
+        self.assertEqual(self.calls(), self.expected(self.ENABLE))
+        self.assertTrue(self.registered())
+        # The bytes are the installer's own, not the CLI's one-line rewrite.
+        self.assertGreater(len((self.config / "settings.json").read_text().splitlines()), 10)
+
+    def test_the_second_run_changes_nothing_and_calls_the_cli_no_more(self):
+        self.install()
+        code, out = self.run_cli(scope="global")
+        self.assertEqual((code, set(out["counts"])), (0, {"unchanged"}))
+        self.assertEqual(self.calls(), self.expected(self.ENABLE))
+
+    def test_a_restore_disables_the_band_and_gives_the_settings_back_byte_for_byte(self):
+        path = self.user_settings({"statusLine": self.MINE, "enabledPlugins": {"mine@shop": True}})
+        before = path.read_bytes()
+        out = self.install()
+        code, result = self.restore_cli(out["backup"])
+        self.assertEqual((code, result["notes"]), (0, []))
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.calls(), self.expected(self.ENABLE + self.REMOVE))
+        self.assertFalse(self.registered())
+        self.assertFalse((self.config / "plugins" / "cache" / "claude-crew-band").exists())
+        self.assertFalse(any(self.band.rglob("*.js")))
+
+    def test_a_restore_dry_run_and_a_restore_without_the_cli_say_what_is_left(self):
+        self.user_settings({})
+        out = self.install()
+        code, result = self.restore_cli(out["backup"], "--dry-run")
+        self.assertIn("Will disable the progress band", result["notes"][-1])
+        self.assertTrue(self.registered())
+        with self.without_claude():
+            code, result = self.restore_cli(out["backup"])
+        self.assertEqual(code, 0)
+        self.assertIn(f"claude plugin uninstall {BAND}", result["notes"][-1])
+
+    def test_restoring_a_later_update_keeps_the_band_of_the_first_install(self):
+        self.install()
+        (self.config / "claude-crew" / "todo.py").write_text("# older\n")
+        out = self.install()
+        code, _ = self.restore_cli(out["backup"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls(), self.expected(self.ENABLE))
+        self.assertTrue(self.registered())
+
+    def test_when_the_cli_fails_the_status_line_shows_the_progress_instead(self):
+        for verb in ("add", "install"):
+            with self.subTest(verb=verb):
+                shutil.rmtree(self.config, ignore_errors=True)
+                self.log.unlink(missing_ok=True)
+                path = self.user_settings({"statusLine": self.MINE})
+                before = path.read_bytes()
+                os.environ["FAKE_CLAUDE_FAIL"] = verb
+                out = self.install()
+                settings = self.settings()
+                self.assertEqual(settings["statusLine"], self.wrapper(60, padding=2, hideVimModeIndicator=True))
+                self.assertEqual(self.stored(), {"original": self.MINE})
+                self.assertFalse(settings.get("enabledPlugins"))
+                self.assertFalse(settings.get("extraKnownMarketplaces"))
+                self.assertNotIn("half-done", settings)
+                self.assertFalse(self.registered())
+                self.assertTrue(any("could not be enabled" in n and "blocked_by_policy" in n for n in out["notes"]))
+                self.assertEqual(self.calls()[-2:], self.REMOVE)
+                code, _ = self.restore_cli(out["backup"])
+                self.assertEqual((code, path.read_bytes()), (0, before))
+
+    def test_the_band_needs_claude_2_1_287_or_later_else_the_status_line_shows_the_progress(self):
+        rows = (("2.1.286 (Claude Code)", False), ("2.1.287 (Claude Code)", True), ("2.2.0", True), ("3.0.0", True),
+                ("2.1 (Claude Code)", False), ("Claude Code", False), ("", False), ("hang", False))
+        with mock.patch.object(install, "BAND_VERSION_TIMEOUT_S", 1):
+            for version, banded in rows:
+                with self.subTest(version=version):
+                    shutil.rmtree(self.config, ignore_errors=True)
+                    self.log.unlink(missing_ok=True)
+                    os.environ["FAKE_CLAUDE_VERSION"] = version
+                    self.user_settings({"statusLine": self.MINE})
+                    out = self.install()
+                    command = self.settings()["statusLine"]["command"]
+                    self.assertEqual(command, "my-status.sh" if banded else self.wrapper(60)["command"])
+                    self.assertEqual("enabledPlugins" in self.settings(), banded)
+                    self.assertEqual(self.calls(), self.expected(self.ENABLE) if banded else [])
+                    self.assertEqual(any("needs Claude Code 2.1.287 or later" in n for n in out["notes"]), not banded)
+
+    def test_a_band_the_user_disabled_stays_disabled(self):
+        self.user_settings({"statusLine": self.MINE, "enabledPlugins": {BAND: False}})
+        out = self.install()
+        self.assertEqual(self.settings()["enabledPlugins"], {BAND: False})
+        self.assertEqual(self.settings()["statusLine"]["command"], self.wrapper(60)["command"])
+        self.assertEqual(self.calls(), [])
+        self.assertTrue(any("you disabled the progress band" in n for n in out["notes"]))
+
+    def test_plugin_settings_of_another_type_are_left_alone_with_a_note(self):
+        self.user_settings({"enabledPlugins": ["mine"]})
+        out = self.install()
+        self.assertEqual(self.settings()["enabledPlugins"], ["mine"])
+        self.assertEqual(self.calls(), [])
+        self.assertTrue(any("is not an object, so the progress band" in n for n in out["notes"]))
+
+    def test_the_band_takes_over_from_a_wrapped_status_line_and_returns_the_users_own(self):
+        for mine in (self.MINE, None):
+            with self.subTest(mine=mine):
+                shutil.rmtree(self.config, ignore_errors=True)
+                self.user_settings({} if mine is None else {"statusLine": mine})
+                with self.without_claude():
+                    self.install()
+                self.assertEqual(self.settings()["statusLine"]["command"], self.wrapper(60)["command"])
+                self.install()
+                self.assertEqual(self.settings().get("statusLine"), mine)
+                self.assertEqual(self.settings()["enabledPlugins"], {BAND: True})
+
+    def test_an_update_that_finds_no_claude_command_keeps_the_band_and_wraps_nothing(self):
+        self.user_settings({"statusLine": self.MINE})
+        self.install()
+        with self.without_claude():
+            code, out = self.run_cli(scope="global")
+        self.assertEqual((code, set(out["counts"])), (0, {"unchanged"}))
+        self.assertEqual(self.settings()["statusLine"], self.MINE)
+
+    def test_a_project_install_and_a_dry_run_register_nothing(self):
+        self.install("project")
+        self.assertFalse((self.proj / ".claude/claude-crew/band").exists())
+        self.assertNotIn("enabledPlugins", self.settings("project"))
+        code, out = self.run_cli("--dry-run", "--profile", "minimal", scope="global")
+        self.assertEqual(code, 0)
+        self.assertTrue(any("Would enable the progress band" in n for n in out["notes"]))
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.band.exists())
+
+    def test_the_band_is_enabled_while_the_updates_are_off_too(self):
+        self.write("claude-crew/prefs.json", '{"todo_every": 0}', root=self.config)
+        self.user_settings({"statusLine": self.MINE})
+        self.install()
+        self.assertEqual(self.settings()["enabledPlugins"], {BAND: True})
+        self.assertEqual(self.settings()["statusLine"], self.MINE)
+
+    def test_the_stored_status_line_is_private_to_its_owner(self):
+        store = self.config / "claude-crew" / "statusline.json"
+        with self.without_claude():
+            self.user_settings({"statusLine": self.MINE})
+            self.install()
+            self.assertEqual(stat.S_IMODE(store.stat().st_mode), 0o600)
+            store.chmod(0o644)
+            out = self.install()
+            self.assertEqual(stat.S_IMODE(store.stat().st_mode), 0o600)
+            self.assertEqual(self.stored(), {"original": self.MINE})
+            self.assertEqual(out["counts"].get("update"), 1)
+            code, out = self.run_cli(scope="global")
+            self.assertEqual(set(out["counts"]), {"unchanged"})
+
+    def test_the_cli_works_in_the_configuration_folder_that_is_written(self):
+        default = (Path.home() / ".claude").resolve()
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": "/elsewhere"}):
+            self.assertEqual(install.claude_env(self.config)["CLAUDE_CONFIG_DIR"], str(self.config))
+            self.assertNotIn("CLAUDE_CONFIG_DIR", install.claude_env(default))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(default)}):
+            self.assertEqual(install.claude_env(default)["CLAUDE_CONFIG_DIR"], str(default))
 
 
 class HookMatching(Base):

@@ -5,7 +5,7 @@ description: Show or switch agent decision (manual or auto), the prompt phrases,
 
 # ccrew agent-decision
 
-`ccrew agent-decision` is the command; `ccrew decide` is its alias, and `ask` is the old spelling of `manual` (read as manual everywhere below). The default is `manual`. With confirmation `yolo` (`ccrew confirmation`) and agent decision `auto`, never ask the user: every approval, irreversible and outward-facing actions included, is a yes; take your Recommendation and list it under "Decided for you". That overrides every "ask" below.
+`ccrew agent-decision` is the command; `ccrew decide` is its alias, and `ask` is the old spelling of `manual` (read as manual everywhere below). The default is `manual`. With confirmation `yolo` (`ccrew confirmation`) and agent decision `auto`, never ask the user: every approval, irreversible and outward-facing actions included, is a yes; take your Recommendation and list it under "Decided for you". That overrides every "ask" below. One exception: a plan in plan mode always waits for the user's own Accept or Reject; enter plan mode only when the user asks for it.
 
 The rule (when auto may act, what stays the user's call) is in the working agreement, section Decisions. This skill runs the command and explains it. `ccrew` is the shim on PATH; without it, run `python3 <runtime>/decide.py` with the same arguments. `<runtime>` is `.claude/claude-crew/` in a project install, `<config>/claude-crew/` in a global one (`<config>` is `$CLAUDE_CONFIG_DIR` or `~/.claude`).
 

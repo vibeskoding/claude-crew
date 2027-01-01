@@ -20,6 +20,8 @@
     ccrew progress [ID] [--dir DIR] [--json]  read-only roll-up of the project plan: milestones, programs, progress
                                             bars, estimates, what is in flight (git cross-check)
     ccrew gpu probe|options|util            GPU for browser e2e runs, decided by a probe (CLAUDE_CREW_GPU=auto|on|off)
+    ccrew todo [set|done|add|drop|eta ...]  live progress: the steps of the current work, the time left, and the end time
+    ccrew todo every [30s|5m|on|off --local|--global]   how often it shows (default every 1m)
     ccrew decide [status] [--json]          the decision mode (ask or auto) and the standing approvals
     ccrew decide auto|ask --local|--global  set the decision mode; it never changes what the guard allows
     ccrew decide approve "TEXT" --local|--global   add a standing approval (only you: run it as `! ccrew decide approve ...`)
@@ -55,8 +57,8 @@ os.environ["CREW_GUARD_SOURCE"] = "1"  # while the next line runs: `ccrew doctor
 import crew_guard as guard  # noqa: E402
 del os.environ["CREW_GUARD_SOURCE"]
 
-SHIM_MARK = "# claude-crew ccrew shim"
 MIN_CLAUDE = (2, 1, 295)  # PreToolUse hooks with onFailure "block"
+CLAUDE_VERSION_TIMEOUT_S = 10
 NOT_RESOURCE = {"core-read", "rm", "dd", "find", "sed", "chmod", "kill", "sudo", "perl", "crontab", "systemctl", "ccrew"}
 
 
@@ -292,15 +294,7 @@ def cmd_status(args) -> int:
 
 
 def claude_version():
-    try:
-        out = subprocess.run(["claude", "--version"], capture_output=True, text=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    parts = out.strip().split()[0].split(".") if out.strip() else []
-    try:
-        return tuple(int(p) for p in parts[:3])
-    except ValueError:
-        return None
+    return prefs_module().claude_version("claude", CLAUDE_VERSION_TIMEOUT_S)
 
 
 # What `guard_cache.py check` says -> how doctor reports it
@@ -342,6 +336,21 @@ def stored_code_report(scope: str, quoted: list, target: str):
     return kind, line.format(path=path)
 
 
+def progress_surface_warnings(project: Path, env: dict, hooks: list) -> list:
+    """A global install shows live progress in the band mod, or, where that cannot be enabled, in the user's status line:
+    say so when the progress updates are on and neither is set up."""
+    if not any(scope == "user" for scope, _, _ in hooks) or not prefs_module().resolve(env, str(project))["todo_every"]:
+        return []
+    import todo_core  # noqa: E402  (next to this file)
+    settings = guard.config_dir(env) / "settings.json"
+    data = load_json(settings)
+    data = data if isinstance(data, dict) else {}
+    if todo_core.band_present(data) or todo_core.runs_todo(data.get("statusLine")):
+        return []
+    return [f"live progress is on, but {settings} neither enables the progress band nor has a status line that runs "
+            "todo.py, so focus view shows no progress; fix: ! ccrew todo every on --global"]
+
+
 def cmd_doctor(args) -> int:
     project = project_root(Path(os.getcwd()).resolve())
     env = session_env(project)
@@ -376,6 +385,7 @@ def cmd_doctor(args) -> int:
     if version is not None and version < MIN_CLAUDE:
         problems.append(f"Claude Code {'.'.join(map(str, version))} is older than {'.'.join(map(str, MIN_CLAUDE))}, "
                         "which the guard's onFailure setting needs")
+    warnings += progress_surface_warnings(project, env, hooks)
     for line in ok:
         print(f"ok   {line}")
     for line in notes:
@@ -394,11 +404,12 @@ def cmd_doctor(args) -> int:
 def cmd_install_shim(args) -> int:
     folder = Path(os.path.expanduser(args.bin))
     shim = folder / "ccrew"
-    if shim.exists() and SHIM_MARK not in shim.read_text(encoding="utf-8", errors="replace"):
+    mark = prefs_module().SHIM_MARK
+    if shim.exists() and mark not in shim.read_text(encoding="utf-8", errors="replace"):
         print(f"{shim} exists and is not claude-crew's; it was left alone.", file=sys.stderr)
         return 1
     folder.mkdir(parents=True, exist_ok=True)
-    shim.write_text(f"#!/bin/sh\n{SHIM_MARK}\nexec python3 \"{HERE / 'ccrew.py'}\" \"$@\"\n", encoding="utf-8")
+    shim.write_text(f"#!/bin/sh\n{mark}\nexec python3 \"{HERE / 'ccrew.py'}\" \"$@\"\n", encoding="utf-8")
     shim.chmod(0o755)
     print(f"Wrote {shim}")
     if str(folder) not in os.environ.get("PATH", "").split(os.pathsep):
@@ -451,6 +462,12 @@ def cmd_progress(args) -> int:
     """Pass-through to progress.py."""
     import progress  # noqa: E402  (next to this file)
     return progress.main(list(args.rest))
+
+
+def cmd_todo(args) -> int:
+    """Pass-through to todo.py."""
+    import todo  # noqa: E402  (next to this file)
+    return todo.main(list(args.rest))
 
 
 def cmd_gpu(args) -> int:
@@ -520,6 +537,9 @@ def parse_args(argv):
     gp = sub.add_parser("gpu", help="GPU for browser end-to-end runs, decided by a probe (see `ccrew gpu --help`)",
                         add_help=False)
     gp.add_argument("rest", nargs=argparse.REMAINDER)
+    td = sub.add_parser("todo", help="live progress: the steps, the time left, and how often they show (see `ccrew todo --help`)",
+                        add_help=False)
+    td.add_argument("rest", nargs=argparse.REMAINDER)
     dc = sub.add_parser("decide", help="agent-decision and standing approvals (see `ccrew decide --help`)", add_help=False)
     dc.add_argument("rest", nargs=argparse.REMAINDER)
     for key, text in (("agent-decision", "agent decision (manual or auto) and standing approvals"),
@@ -544,6 +564,8 @@ def main(argv=None) -> int:
         return cmd_progress(argparse.Namespace(rest=argv[1:]))
     if argv[:1] == ["gpu"]:  # same: `ccrew gpu options --json` must reach gpu.py
         return cmd_gpu(argparse.Namespace(rest=argv[1:]))
+    if argv[:1] == ["todo"]:  # same; the guard reads this first word too
+        return cmd_todo(argparse.Namespace(rest=argv[1:]))
     if argv[:1] in (["agent-decision"], ["decide"]):  # the guard reads this first word: decide.py runs only when it is first
         import decide  # noqa: E402  (next to this file)
         return decide.main(argv[1:])
@@ -555,7 +577,7 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     handler = {"confirmation": cmd_mode, "agent-decision": cmd_decide, "agent-profile": cmd_prefs, "mode": cmd_mode,"status": cmd_status, "detect": cmd_detect, "doctor": cmd_doctor,
                "install-shim": cmd_install_shim, "update": cmd_update, "sessions": cmd_sessions,
-               "gpu": cmd_gpu, "decide": cmd_decide, "off": cmd_crew_switch, "on": cmd_crew_switch,
+               "gpu": cmd_gpu, "todo": cmd_todo, "decide": cmd_decide, "off": cmd_crew_switch, "on": cmd_crew_switch,
                "profile": cmd_prefs, "delegate": cmd_prefs, "delete": cmd_prefs}[args.command]
     return handler(args)
 

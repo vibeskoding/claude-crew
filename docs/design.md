@@ -35,7 +35,7 @@ claude-crew/
 ├── SETUP.md                     install guide that Claude Code follows
 ├── install/install.py           installer (Python 3.8+, standard library)
 ├── install/test_install.py      installer tests
-├── install/guard/               crew-guard: crew_guard.py is the small entry that every tool call runs, guard_core.py the guard, guard_*.py its modules, guard_cache.py its compiled code; the ccrew command and its tools; the CLI catalog (permissions.json)
+├── install/guard/               crew-guard: crew_guard.py is the small entry that every tool call runs, guard_core.py the guard, guard_*.py its modules, guard_cache.py its compiled code; the ccrew command and its tools (todo.py: live progress); the CLI catalog (permissions.json)
 ├── install/test_guard.py        guard classification tests
 ├── install/test_guard_cache.py  the guard's compiled code: used for exactly these files and this Python, else the source decides
 ├── install/test_guard_modules.py how the guard loads its own modules: deny when one is missing or broken, only the real file
@@ -75,12 +75,13 @@ claude-crew/
 ├── install/test_prefs.py        profile, delegation threshold, and delete mode tests (scopes, agent hook, effortLevel writes)
 ├── install/test_hard_limits.py  crew-guard delete hard limits (.git, home, config, /, secret files, outside the project)
 ├── install/test_agent_rules.py  rules agent files must carry (a weakened security control is NO-GO)
+├── install/test_todo.py         live progress tests
 ├── install/categories.json      8 categories and their agents
 ├── templates/                   CLAUDE.md, CLAUDE.local.md, project-context.md, global-personal.md, settings, .gitignore entries
 ├── .gitattributes               LF line endings for text; binary rules
 ├── .claude-plugin/plugin.json   plugin manifest
 ├── agents/                      36 agent definitions
-├── skills/                      187 skill folders: SKILL.md plus optional templates
+├── skills/                      189 skill folders: SKILL.md plus optional templates
 ├── scripts/check-catalog.py     catalog consistency checks
 ├── scripts/guard_diff.py        differential fuzz of the guard against real shells
 ├── scripts/release.py           writes SHA256SUMS
@@ -119,6 +120,29 @@ The data is in `permissions.json`: the CLI catalog, the options, and the risky v
 A program or an operand that is only unknown (`mv "$f" out`) is not unreadable: it keeps the class of the program.
 
 Two short lists of exceptions keep everyday reads free: a literal `jq`, `yq`, `grep`, or `rg` command whose text happens to look like a shell table (`jq '.functions[0]' f.json`), and commands whose every part only reads claude-crew's own folder. They hold only for text that every shell reads the same way.
+
+## Live progress hooks
+`todo.py` runs three hooks, each with a 10 s limit. They never block, decide, or exit non-zero; on any error they print nothing.
+
+| Event | Command | What it does |
+|---|---|---|
+| UserPromptSubmit | `todo.py prompt` | Resolves the setting, the crew switch, and which install owns the hooks into the session's state; resumes a paused clock; gives Claude one line about the open list, or a reminder to make one |
+| PostToolBatch | `todo.py tick` | Shows the block when it is due; reminds Claude once when a prompt's work has no list, once when a step runs over twice its estimate, and once per prompt when steps that run together are worked one by one |
+| Stop | `todo.py stop` | Pauses the clock, unless a background task still runs; prints nothing |
+
+`tick` and `stop` run often, so they import only `json`, `os`, `sys`, and `time` and read only the state file. They ignore subagents.
+
+A step names what it waits for (`after`); a circle is refused and the list keeps every step behind what it waits for, so one forward pass gives the longest path. The count of one-call batches for the reminder is kept in the state. The [parallel work](modes-and-switches.md#parallel-work) rule itself is a line of the session context, present while the crew is on whatever `todo_every` says; it is an instruction, and no hook enforces it.
+
+**The band.** `install/guard/band/` (installed as `<runtime>/band/`) is a marketplace folder with one plugin, `ccrew-progress`. It is a mod: it runs inside Claude Code with the user's permissions. It holds no estimate logic: it runs `todo.py rows` through an argument list, never a shell string, at most once a second, and draws at most 6 rows in the band view. In the table view it asks for `rows --json` with `--max-rows N`, and draws the Markdown table it gets with the native `Markdown` element. A global install on Claude Code 2.1.287 or later enables it; otherwise the status line is wrapped. Never both. `prompt` stores which of these exists, so `tick` knows whether to repeat the chat block.
+
+| Stored file | Holds |
+|---|---|
+| `~/.cache/claude-crew/todo/<session>.json` | The session's list and setting (`$CLAUDE_CREW_CACHE` replaces `~/.cache/claude-crew`) |
+| `~/.cache/claude-crew/todo/history.json` | At most 20 pairs of estimated and actual seconds, numbers only |
+| `<runtime>/statusline.json` | Your own status line object, so `off` can give it back (global install without the band) |
+
+The folder is mode 0700 and the files 0600, replaced atomically; a symlinked folder or file is refused. The interval is `todo_every` in `<config>/claude-crew/prefs.json`.
 
 ## Authoring rules
 **Agent file.** Frontmatter in this order: `name` (equals the file name), `description` (one paragraph: when to use, what it does, what it does not do), `model` (family alias) and `effort` (both equal to the agent's group in the `balanced` profile: `PROFILE_TABLE` in `install/guard/prefs.py`, checked by `install/test_prefs.py`; a new agent gets a group there first), `tools` (least privilege), `skills: [operating-principles]`, `memory: project`, `color`. Body sections, all required: opening paragraph, Reasoning, Responsibilities, Skillset (fully qualified names), When invoked (steps 4–6 standard), Boundaries, Output, Memory.

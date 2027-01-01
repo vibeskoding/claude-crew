@@ -1314,6 +1314,74 @@ class RuntimeTrustTests(GuardTestCase):
             ("python3 /tmp/x/decide.py approve x --global", L),  # approve is locked wherever the file is
         ])
 
+    def todo_spellings(self):
+        cfg, proj = self.cfg, self.proj
+        return ("ccrew todo", f"{self.bin}/ccrew todo", f"python3 {cfg}/claude-crew/ccrew.py todo",
+                f'python3 "{cfg}/claude-crew/todo.py"', f'"/usr/bin/python3" -I "{proj}/.claude/claude-crew/todo.py"',
+                "python3 .claude/claude-crew/todo.py")  # the last is the command a project install's rule names
+
+    def test_the_progress_list_is_read(self):
+        words = ("", " show", " show --all", " --json",' set "step=3m" "step=5m after 1"', " done", " done 2", ' add "x=1m"', " drop 1",
+                 " eta 1 5m", " after 3 1,2", " after 3 -", " rows", " rows --session abc", " tick", " stop", " prompt",
+                 " --help", " --session abc", " every", " every --json", " every --global", " every --local", " view",
+                 ' head "Langkah,Sisa,Selesai,Status"', ' set --head "Step,Left,End,Status" "x=1m"',
+                 " view --json", " view --global")
+        self.check_bash([(program + tail, R) for program in self.todo_spellings() for tail in words])
+
+    def test_storing_a_progress_setting_running_the_status_line_or_an_unclear_verb_is_change(self):
+        words = (" every 30s --global", " every 30s --local", " every off --global", " every on --local", " every 45",
+                 ' every "$X" --global', " every -- 30s", " every --local --global", " every --global=30s",
+                 " $VERB 30s --global", " ev{e}ry 5m", " frobnicate", " --session abc every 5m", ' set "a=1m" every',
+                 " view table", " view band --global", " view table --local", ' view "$X"', " --session abc view table",
+                 ' set "a=1m" view', " view every", " line")
+        self.check_bash([(program + tail, C) for program in self.todo_spellings() for tail in words])
+        self.check_floor([("echo every 30s | xargs ccrew todo", C), ("ccrew todo every 5m && ls", C),
+                          ("echo view table | xargs ccrew todo", C), ("ccrew todo view table && ls", C)])
+
+    def test_step_texts_are_text_not_commands(self):
+        texts = ("Delete .env keys", "git push --force", "Run decide approve", "rm -rf cache", "Read .env",
+                 "Edit ~/.claude/claude-crew/mode.json", "ccrew mode yolo", "kubectl delete pod", "ubah todo.py; selesai",
+                 "Tulis ü-名前")
+        self.check_bash([(f'{program} set "{text}=3m"', R) for program in ("ccrew todo", "python3 .claude/claude-crew/todo.py")
+                         for text in texts])
+
+    def test_progress_look_alikes_are_not_read(self):
+        self.check_bash([
+            ('ccrew todo set "$(rm -rf x)=3m"', D), ("ccrew todo; rm -rf x", D), ("ccrew todo done && rm -rf x", D),
+            ("python3 ./todo.py", U), ("python3 todo.py set a=1m", U), ("python3 /tmp/x/todo.py done", U),
+            ("./ccrew todo", U),
+        ])
+        for command in ("cd /tmp/evil && python3 .claude/claude-crew/todo.py set a=1m",
+                        "python3 ./evil/.claude/claude-crew/todo.py set a=1m",
+                        f'ccrew todo set "a=3m" > {self.cfg}/claude-crew/prefs.json'):
+            with self.subTest(command=command):
+                self.assertNotEqual(guard.classify_bash(command), R)
+
+    def test_the_progress_runtime_files_are_locked_and_same_names_elsewhere_are_not(self):
+        runtime = f"{self.cfg}/claude-crew"
+        self.assertIn("todo_core.py", guard.RUNTIME_FILES)
+        self.assertNotIn("todo_core.py", guard.RUNTIME_TOOLS)  # imported by todo.py, never run on its own
+        self.check_bash([(f"echo x > {runtime}/todo_core.py", L),
+                         (f"echo x > {runtime}/todo.py", L), (f"echo x > {runtime}/statusline.json", L),
+                         (f"cp x {self.proj}/.claude/claude-crew/statusline.json", L), (f"rm {runtime}/statusline.json", L),
+                         (f"cat {runtime}/statusline.json", R)])
+        for command in ("echo x > todo.py", "echo x > statusline.json", "cp a.py src/todo.py"):
+            with self.subTest(command=command):
+                self.assertNotEqual(guard.classify_bash(command), L)
+        self.assertTrue({"todo.py", "statusline.json"} <= guard.RUNTIME_FILES)
+        self.assertIn("todo.py", guard.RUNTIME_TOOLS)
+
+    def test_the_band_mod_in_the_runtime_folder_is_locked_at_any_depth_and_a_users_plugin_is_not(self):
+        hooks = "band/ccrew-progress/hooks"
+        for runtime in (self.cfg / "claude-crew", self.proj / ".claude" / "claude-crew"):
+            self.check_bash([(f"echo x > {runtime}/{hooks}/register.js", L), (f"cp x {runtime}/{hooks}/hooks.json", L),
+                             (f"rm -r {runtime}/band", L), (f"cat {runtime}/{hooks}/register.js", R)])
+            self.check_tools([("Edit", {"file_path": str(runtime / hooks / "register.js")}, L),
+                              ("Write", {"file_path": str(runtime / "band/.claude-plugin/marketplace.json")}, L)])
+        for command in ("echo x > hooks/register.js", "cd my-plugin && echo x > hooks.json", "cp x .claude-plugin/plugin.json"):
+            with self.subTest(command=command):
+                self.assertNotEqual(guard.classify_bash(command), L)
+
     def test_after_a_directory_change_relative_paths_are_not_trusted(self):
         for command in ("cd /tmp/evil && python3 .claude/claude-crew/agent_watch.py status",
                         "pushd /tmp/evil; python3 .claude/claude-crew/sessions.py list --dir x"):
@@ -2019,6 +2087,76 @@ class ModeFixture(unittest.TestCase):
         if config:
             env["CLAUDE_CONFIG_DIR"] = str(self.config)
         return env
+
+
+class PlanTests(ModeFixture):
+    """A plan waits for the user's own Accept or Reject: the guard prints no decision for it in any mode."""
+
+    def answer(self, tool: str, permission_mode: str) -> str:
+        payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {"plan": "p"},
+                   "cwd": str(self.project), "permission_mode": permission_mode}
+        names = ("_CURRENT_MODE", "_CWD")
+        with mock.patch.multiple(guard, **{name: getattr(guard, name) for name in names}):
+            out, code = guard.run(json.dumps(payload), self.env())
+        self.assertEqual(code, 0)
+        return out
+
+    def test_no_mode_answers_a_plan(self):
+        for mode in MODES:
+            self.set_global({"mode": mode})
+            for permission_mode in ("plan", "default", "bypassPermissions"):
+                with self.subTest(mode=mode, permission_mode=permission_mode):
+                    self.assertEqual(self.answer("ExitPlanMode", permission_mode), "")
+
+    def test_yolo_still_answers_the_other_tools(self):
+        self.set_global({"mode": "yolo"})
+        self.assertIn('"allow"', self.answer("SomeFutureTool", "plan"))
+
+
+class ProgressMatrixTests(ModeFixture):
+    """A progress update is never stopped or asked about, whatever the confirmation level, agent decision, and profile;
+    storing the interval is judged like the other settings."""
+
+    DECISIONS = ("manual", "auto")
+    PROFILES = ("fast", "balanced", "deep")
+
+    def setUp(self):
+        super().setUp()
+        for name in ("_CURRENT_MODE", "_CWD"):  # run() sets these globals; later tests must not inherit them
+            patcher = mock.patch.object(guard, name, getattr(guard, name))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def decision(self, command: str):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
+                   "cwd": str(self.project)}
+        out, code = guard.run(json.dumps(payload), self.env())
+        self.assertEqual(code, 0)
+        return json.loads(out)["hookSpecificOutput"].get("permissionDecision") if out else None
+
+    def configure(self, mode: str, decision: str, profile: str) -> None:
+        self.set_global({"mode": mode})
+        self._write(self.config / "claude-crew" / "decide.json", {"mode": decision})
+        self._write(self.config / "claude-crew" / "prefs.json", {"profile": profile})
+
+    def test_every_combination_lets_a_progress_update_run(self):
+        combinations = [(m, d, p) for m in MODES for d in self.DECISIONS for p in self.PROFILES]
+        self.assertEqual(len(combinations), 18)
+        commands = ('ccrew todo set "a=3m"', "ccrew todo done", "ccrew todo after 2 1", "ccrew todo",
+                    'python3 .claude/claude-crew/todo.py set "a=3m"')
+        for mode, decision, profile in combinations:
+            self.configure(mode, decision, profile)
+            for command in commands:
+                with self.subTest(mode=mode, decision=decision, profile=profile, command=command):
+                    self.assertNotIn(self.decision(command), ("deny", "ask"))
+
+    def test_storing_the_interval_is_judged_by_the_confirmation_level(self):
+        expected = {"strict": "deny", "ask": "ask", "yolo": "allow"}
+        for mode, decision in expected.items():
+            self.set_global({"mode": mode})
+            for command in ("ccrew todo every 30s --global", "python3 .claude/claude-crew/todo.py every 30s --local"):
+                with self.subTest(mode=mode, command=command):
+                    self.assertEqual(self.decision(command), decision)
 
 
 class ResolveModeTests(ModeFixture):

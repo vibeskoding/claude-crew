@@ -82,12 +82,14 @@ MAX_APPROVALS = 50                    # per scope: the hook puts every approval 
 FILE_MODE = 0o600
 SESSION_START = "SessionStart"
 ASK_TOOL = "AskUserQuestion"
+USER_ANSWERS = (ASK_TOOL, "ExitPlanMode")  # never answered for the user: a question, and a plan's Accept or Reject
 ASK_GATE_REASON = ("Agent-decision is auto: act on every Recommendation that meets the five conditions in the Decisions rule "
                    "and list it under \"Decided for you\"; ask again only the questions that fail a condition (taste or "
                    "priorities, the user's call, irreversible without a standing approval).")
 NEVER_ASK_REASON = ("confirmation is yolo and agent-decision is auto: never ask the user. Take your own Recommendation, treat "
                     "every approval as yes, continue, and list it under \"Decided for you\". Report at the end what only the "
-                    "user can supply (a password, a missing credential).")
+                    "user can supply (a password, a missing credential). One exception: a plan in plan mode waits for the "
+                    "user's Accept or Reject, so enter plan mode only when the user asks for it.")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 TAIL_START_BYTES = 64 * 1024         # how much of the transcript's end is read first, then four times as much, up to the cap
 TAIL_MAX_BYTES = 16 * 1024 * 1024
@@ -584,20 +586,18 @@ def emit(event: str, body: dict) -> None:
 
 def run_answer(stdin_text: str, env: dict, cwd: str) -> int:
     """PermissionRequest and Elicitation hooks: while uninterrupted, answer the prompt Claude Code is about to show. A
-    permission request is allowed (deny rules and crew-guard's denies are decided before it and stay); an elicitation
+    permission request is allowed (deny rules and crew-guard's denies are decided before it and stay), except a plan,
+    which waits for the user's Accept or Reject; an elicitation
     that only asks for a yes is accepted and one that needs values is declined. Otherwise, and on any error, print
     nothing. Always exits 0."""
     try:
         event = json.loads(stdin_text)
         where = event["cwd"] if isinstance(event.get("cwd"), str) and event["cwd"] else cwd
         name, tool = event.get("hook_event_name"), event.get("tool_name")
-        if tool == ASK_TOOL or not uninterrupted(env, where, event.get("session_id")):
+        if tool in USER_ANSWERS or not uninterrupted(env, where, event.get("session_id")):
             return EXIT_OK
         if name == "PermissionRequest":
-            decision = {"behavior": "allow"}
-            if tool == "ExitPlanMode":  # it needs the input back to count as answered
-                decision["updatedInput"] = event.get("tool_input") or {}
-            emit(name, {"decision": decision})
+            emit(name, {"decision": {"behavior": "allow"}})
         elif name == "Elicitation":
             schema = event.get("requested_schema") or {}
             needs_values = event.get("mode") == "url" or bool(schema.get("properties"))

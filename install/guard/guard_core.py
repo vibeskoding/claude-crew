@@ -56,6 +56,7 @@ from guard_moves import (COPY_OPTIONS, CUTS_NAME, FED_FOLDER, FIND_ENDS, FOLDER_
 
 CATALOG_PATH = HERE / "permissions.json"
 MODES = ("strict", "ask", "yolo")
+PLAN_TOOL = "ExitPlanMode"  # a plan waits for the user's own Accept or Reject: the guard answers it in no mode
 DEFAULT_MODE = "ask"   # nothing set
 SAFE_MODE = "strict"  # an unreadable or invalid value fails closed
 # The 0.5.0 spellings of the ccrew verbs: each is judged exactly as the verb it renames.
@@ -210,9 +211,9 @@ DRY_RUN_VALUES = {"", "client", "server", "true", "all"}
 RUNTIME_FILES = {"crew_guard.py", "ccrew.py", "permissions.json", "mode.json", "update.py", "sessions.py",
                  "agent_watch.py", "cleanup.py", "progress.py", "decide.py", "gpu.py", "gpu_probe.mjs", "decide.json",
                  "update.json", "update.lock", "update.log", "crewoff.py", "crewoff.json", "prefs.py", "prefs.json",
-                 "prefs.log", "guard_cache.py"} | {f"{name}.py" for name in MODULES}
+                 "prefs.log", "guard_cache.py", "todo.py", "todo_core.py", "statusline.json"} | {f"{name}.py" for name in MODULES}
 RUNTIME_TOOLS = {"ccrew", "ccrew.py", "update.py", "sessions.py", "agent_watch.py", "cleanup.py", "progress.py",
-                 "decide.py", "gpu.py", "crewoff.py", "prefs.py"}
+                 "decide.py", "gpu.py", "crewoff.py", "prefs.py", "todo.py"}
 RUNTIME_SCRIPTS = RUNTIME_TOOLS - {"ccrew"}
 SCRIPT_NAMES = RUNTIME_SCRIPTS | {"install.py"}
 PY_FLAGS = re.compile(r"^-[IuBEsSOqbdvRP]+$")  # interpreter flags without a value, allowed before the script
@@ -2613,6 +2614,13 @@ CREWOFF_OFF_FLAGS = CREWOFF_INFO_FLAGS | {"--local", "--session"}
 CREWOFF_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
+# todo.py (`ccrew todo`), the live progress list, writes only its own state; `every VALUE` alone stores a setting. It takes
+# its verb as the first word, and a first word starting with `-` only shows the list.
+TODO_READ_VERBS = frozenset({"show", "set", "done", "add", "drop", "eta", "after", "head", "rows", "prompt", "tick",
+                             "stop"})
+TODO_STORING_VERBS = frozenset({"every", "view"})  # with a value they store a setting
+
+
 PREFS_VERBS = {"profile", "delegate", "delete"}
 PREFS_READ_WORDS = {"--json", "-h", "--help"}
 PREFS_SCOPES = {"--local", "--global"}
@@ -2632,6 +2640,27 @@ def prefs_request_class(key: str, args, via_xargs: bool):
     read = (verb_at == 0 and not via_xargs and sum(a in PREFS_SCOPES for a in rest) <= 1
             and all(a in PREFS_READ_WORDS or a in PREFS_SCOPES for a in rest))
     return "read" if read else "change"
+
+
+def todo_request_class(key: str, args, via_xargs: bool):
+    """`ccrew todo ...` and `todo.py ...`: read, except that `every` or `view` with a value is change, as for the other
+    settings (prefs_request_class). A first word that is no known verb (a variable, a glob, a brace, or `line`, which runs
+    the stored status line command), `every` or `view` anywhere but first, and words fed by xargs may store a setting, so
+    they are change. None when the call is not todo. O(len(args))."""
+    if key == "todo.py":
+        rest = args
+    elif key in ("ccrew", "ccrew.py") and args[:1] == ["todo"]:
+        rest = args[1:]
+    else:
+        return None
+    if via_xargs:
+        return "change"
+    if TODO_STORING_VERBS.isdisjoint(rest):
+        return "read" if not rest or rest[0].startswith("-") or rest[0] in TODO_READ_VERBS else "change"
+    options = rest[1:]
+    shows = (rest[0] in TODO_STORING_VERBS and sum(a in PREFS_SCOPES for a in options) <= 1
+             and all(a in PREFS_READ_WORDS or a in PREFS_SCOPES for a in options))
+    return "read" if shows else "change"
 
 
 def crewoff_request_class(key: str, args, via_xargs: bool):
@@ -2736,7 +2765,8 @@ def classify_words(words, seg: Segment, depth: int, floor: str = "read", via_xar
         prog_token, key, args = args[at], os.path.basename(args[at]).lower(), args[at + 1:]
     verbs = old_verbs(args)
     requests = [r for r in (mode_request_class(key, verbs, via_xargs), decide_request_class(key, verbs, via_xargs),
-                            crewoff_request_class(key, args, via_xargs), prefs_request_class(key, verbs, via_xargs))
+                            crewoff_request_class(key, args, via_xargs), prefs_request_class(key, verbs, via_xargs),
+                            todo_request_class(key, args, via_xargs))
                 if r is not None]
     requested = worst(requests) if requests else None
     if requested is not None and (requested != "read" or own_tool(prog_token)):
@@ -5157,7 +5187,9 @@ def run(stdin_text: str, env: dict):
         cls = classify(data.get("tool_name"), data.get("tool_input"))
         if cls == "locked" and mode == "yolo" and safe_repo_delete(data, env):
             cls = "destroy"
-        decision =with_delete_floor(decide(mode, cls, data.get("permission_mode")), mode)
+        decision = with_delete_floor(decide(mode, cls, data.get("permission_mode")), mode)
+        if data.get("tool_name") == PLAN_TOOL:
+            decision = None
         if decision is None and not warning:
             return "", 0
         return output(decision, reason_for(mode, source, cls, decision, note) if decision else None, warning), 0

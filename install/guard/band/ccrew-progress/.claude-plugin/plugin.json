@@ -1,0 +1,7 @@
+{
+  "name": "ccrew-progress",
+  "version": "1.0.0",
+  "description": "claude-crew live progress: the step list above the prompt",
+  "author": { "name": "claude-crew" },
+  "license": "MIT"
+}

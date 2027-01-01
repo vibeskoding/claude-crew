@@ -4,13 +4,13 @@
 
 [![Sponsor](https://img.shields.io/github/sponsors/ifundeasy?label=Sponsor)](https://github.com/sponsors/ifundeasy)
 
-**36 role-based agents** (senior level and above, modelled on an enterprise IT organisation), the **187 skills** they share, and a **working agreement** for Claude Code. The active session is the orchestrator: it plans, delegates to the agents, verifies their work, and asks the user only what evidence and agent discussion cannot settle, plus approvals for anything irreversible or outward-facing.
+**36 role-based agents** (senior level and above, modelled on an enterprise IT organisation), the **189 skills** they share, and a **working agreement** for Claude Code. The active session is the orchestrator: it plans, delegates to the agents, verifies their work, and asks the user only what evidence and agent discussion cannot settle, plus approvals for anything irreversible or outward-facing. It is told to run work that does not depend on each other [at the same time](docs/modes-and-switches.md#parallel-work).
 
 | | |
 |---|---|
-| Version | 0.4.9 |
+| Version | 0.7.0 |
 | Agents | 36 in 8 categories. Model and effort come from the profile in effect (`ccrew profile`; see [Profiles](docs/modes-and-switches.md#profiles)); the frontmatter holds `balanced` |
-| Skills | 187, including `operating-principles` (preloaded by every agent), `orchestration` (the main-session playbook), the `ccrew-*` command skills (`ccrew-status`, `ccrew-update`, `ccrew-agent-decision`, `ccrew-sessions` to move or delete sessions, `ccrew-cleanup` to free disk, `ccrew-progress` for where are we), and `reverse-engineering` (re-implement, fork, or reach parity with another product) |
+| Skills | 189, including `operating-principles` (preloaded by every agent), `orchestration` (the main-session playbook), the `ccrew-*` command skills (`ccrew-status`, `ccrew-update`, `ccrew-agent-decision`, `ccrew-sessions` to move or delete sessions, `ccrew-cleanup` to free disk, `ccrew-progress` for where are we, `ccrew-todo` for the live progress list), and `reverse-engineering` (re-implement, fork, or reach parity with another product) |
 | Install | One prompt to Claude Code (`SETUP.md`) into a project or globally; or load the folder as a plugin |
 | Language | English in every file; replies in English, or in the user's language through `CLAUDE.local.md` |
 | Status | Built and verified 2026-11-29 |
@@ -45,6 +45,7 @@ Requirements: `git` 2.18 or later, Python 3.8 or later (`python3` on PATH, for t
 | [`ccrew sessions`](docs/runtime-tools.md#sessions) | Move or delete sessions between project folders |
 | [`ccrew cleanup`](docs/runtime-tools.md#cleanup) | Free disk (dry run without `--apply`) |
 | [`ccrew progress`](docs/runtime-tools.md#progress) | Read-only roll-up of the project plan |
+| [`ccrew todo`](docs/runtime-tools.md#live-progress) | Live list of the current work with time left, shown above the prompt (global install); how often it updates |
 | [`ccrew gpu`](docs/runtime-tools.md#gpu-for-browser-tests) | GPU for browser tests, decided by a probe |
 | [`ccrew install-shim`](SETUP.md) | Put the `ccrew` command in `~/.local/bin` |
 
@@ -53,7 +54,7 @@ Requirements: `git` 2.18 or later, Python 3.8 or later (`python3` on PATH, for t
 |---|---|
 | [Install and update](docs/install-and-update.md) | Scenarios, installer guarantees, flags, plugin use, updates |
 | [Modes and switches](docs/modes-and-switches.md) | Permission modes, decision mode, profiles, delegation, delete mode, crew switch |
-| [Runtime tools](docs/runtime-tools.md) | Sessions, agent watchdog, cleanup, progress, GPU for browser tests |
+| [Runtime tools](docs/runtime-tools.md) | Sessions, agent watchdog, cleanup, progress, live progress, GPU for browser tests |
 | [Working agreement](docs/working-agreement.md) | How the crew works, operating principles, reverse engineering |
 | [Agent catalog](docs/agents.md) | Every agent: when to use it, tools, skills |
 | [Skill catalog](docs/skills.md) | Every skill: purpose and how many agents use it |

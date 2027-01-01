@@ -3,7 +3,7 @@
 # Modes and switches
 
 ## Permission modes
-Since 0.5.0 the three settings are **confirmation** (`ccrew confirmation`, alias `mode`: strict, ask, yolo; default ask; an unreadable or invalid file is strict), **agent decision** (`ccrew agent-decision`, alias `decide`: manual or auto; default manual; `ask` is the old spelling of manual), and **agent profile** (`ccrew agent-profile`, alias `profile`: fast, balanced, deep; default fast). With confirmation `yolo` and agent decision `auto` you are never asked: every `AskUserQuestion` is denied with the advice to take the Recommendation, a PermissionRequest hook allows the prompts Claude Code would show (deny rules and crew-guard's denies stay), an Elicitation hook accepts a plain yes/no request and declines one that needs values, and approvals count as yes. No hook covers a sandbox network prompt, the workspace trust dialog, the bypass-permissions warning, or cross-session message holds.
+Since 0.5.0 the three settings are **confirmation** (`ccrew confirmation`, alias `mode`: strict, ask, yolo; default ask; an unreadable or invalid file is strict), **agent decision** (`ccrew agent-decision`, alias `decide`: manual or auto; default manual; `ask` is the old spelling of manual), and **agent profile** (`ccrew agent-profile`, alias `profile`: fast, balanced, deep; default fast). With confirmation `yolo` and agent decision `auto` you are never asked: every `AskUserQuestion` is denied with the advice to take the Recommendation, a PermissionRequest hook allows the prompts Claude Code would show (deny rules and crew-guard's denies stay), an Elicitation hook accepts a plain yes/no request and declines one that needs values, and approvals count as yes. One exception: a plan in plan mode (`ExitPlanMode`) always waits for your own Accept or Reject, in every confirmation level and agent decision; no hook answers it (before 0.7.0, yolo with auto accepted it). Claude is told to enter plan mode only when you ask for it. No hook covers a sandbox network prompt, the workspace trust dialog, the bypass-permissions warning, or cross-session message holds.
 
 crew-guard is a PreToolUse hook that the installer registers. It decides every tool call from one mode. You pick the mode at install time and can switch it at any time with `ccrew`. strict and ask only ever block or ask; they never approve anything. Whatever they don't block follows Claude Code's own rules (your default mode and prompts), so a command the guard misreads is never auto-approved. Only yolo approves. In strict, nothing that might be dangerous runs without your decision: what the guard recognises as dangerous is blocked, and what it cannot classify is asked about whenever Claude Code itself would not ask.
 
@@ -139,6 +139,37 @@ Findings: xhigh never beat high or medium. Sonnet high matched or beat Opus on p
 
 The global claude-crew configuration itself adds cost: the same configurations without it cost 46–66 % less and ran 13–45 % faster (security review with opus medium 0.62 to 0.21 USD and 88 to 48 s; plan with sonnet high 0.76 to 0.41 USD and 170 to 124 s).
 <!-- profiles:end -->
+
+## Parallel work
+Parallel work is **always on**: in every confirmation level, agent decision, and profile, also with progress updates off. There is no setting for it. Claude is told to find what does not depend on each other before it starts, and to run it at the same time: independent tool calls in one message, slow commands in the background, and independent work above the delegation threshold to one agent each, all spawned in one message.
+
+Work stays one after the other only for:
+- a real dependency;
+- edits to the same file;
+- a measurement that other load would disturb;
+- the machine limits in `CLAUDE.md`.
+
+The delivery order stays too: one story or epic at a time.
+
+This is an instruction to Claude, plus one reminder from [live progress](runtime-tools.md#live-progress) while its updates are on. A hook cannot force it, so Claude can still work one by one. The rule is part of the crew, so [turning the crew off](#crew-switch) drops it.
+
+## Live progress
+The [live progress list](runtime-tools.md#live-progress) has two settings: how often it updates (`todo_every`; **on, every 1 minute**, by default) and its view (`todo_view`, shown as `Progress view`: **`band`** by default, or `table`). The view is set with `ccrew todo view band|table [--local|--global]`, with the same scopes and classes as the interval.
+
+```text
+ccrew todo every                           # the interval in effect
+ccrew todo every 30s --local               # this project
+ccrew todo every 5m --global               # every project
+ccrew todo every off --global              # off, and your own status line comes back
+ccrew todo every on --global               # on again, every 1 minute
+```
+
+- **Values**: `off` (or `0`), `on` (1 minute), or 10 seconds to 1 hour (`30s`, `5m`; a bare number is seconds).
+- **Scopes**: stored like the profile and the delegation threshold, in your own config: `--global` for every project, `--local` for this one; local wins over global over the default. `ccrew status` shows `on, every 1m` or `off`. Only `--global` changes the status line, and only where there is no band.
+- **Where it shows**: a band above the prompt with a global install on Claude Code 2.1.287 or later, else the status line; in the chat at the start and the end, and in a project install also every interval. The band is a mod: it runs inside Claude Code with your permissions, and this one only runs `todo.py rows`. See [where each update appears](runtime-tools.md#live-progress).
+- **The same everywhere**: it behaves the same in every confirmation level, agent decision, and profile.
+- **Who can change it**: showing it is read class; storing a value is class change, so Claude runs it freely in yolo, asks you in ask, and is denied in strict, where you type `! ccrew todo every ...`. The installer's allow rule for `ccrew todo` does not skip that check.
+- **Crew off**: while the [crew switch](#crew-switch) is off, live progress is quiet.
 
 ## Crew switch
 `ccrew off` makes Claude use none of claude-crew's agents and skills until you turn it back on. It is enforced by hooks, not by a request in the prompt: a PreToolUse hook (`crewoff.py gate`, matcher `Agent|Task|Skill|CronCreate|ScheduleWakeup|Write|Edit|MultiEdit|Bash`) denies an Agent call to a claude-crew subagent and a Skill call to a claude-crew skill, with a message that says why. "Off" means "do not use the crew", not "drop the safety": crew-guard keeps classifying and denying exactly as before, and the built-in agents (general-purpose, Explore, Plan), your own agents, and your own skills keep working.

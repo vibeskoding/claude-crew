@@ -48,14 +48,14 @@ The working agreement ([`templates/CLAUDE.md`](../templates/CLAUDE.md)) binds th
 
 | Principle | In practice |
 |---|---|
-| Communication | English replies: high level, short, factual, quantitative; `CLAUDE.local.md` switches to the user's language |
+| Communication | English replies: high level, short, factual, quantitative; `CLAUDE.local.md` switches to the user's language, headings and table column names included. "Show" or "list" gets a summary and a grouped table at once (`data-listing`) |
 | Evidence over recall | Verify against the live source; cite `path:line`, command output, or URL with date; label anything unverified; never invent numbers |
 | Options and one recommendation | Risks, issues, and decisions come with 2–4 options and exactly one **Recommendation**; findings carry a severity and a fix |
-| Solve before asking | Evidence, then agents, then the user |
+| Solve before asking | Evidence, then agents, then the user. A plan in plan mode always waits for the user's own Accept or Reject |
 | Scope discipline | Do the assigned job completely and nothing else; prefer native mechanisms; reuse before creating |
 | Safety and reversibility | Read-only by default; dry-run first; delete as the delete mode says (`trash/` by default); never handle secret values; outward-facing actions only after approval |
 | Testing | Tests written with the code; run once at the end, only for what changed; edge cases and true and false positives and negatives |
-| Efficiency | Parallel tool calls; temporary files in `.cache/<YYYYMMDD>_<topic>/` |
+| Efficiency | Parallel by default in every mode, one after the other only for a real dependency, the same file, a measurement, or a machine limit; temporary files in `.cache/<YYYYMMDD>_<topic>/` |
 | Machine limits | At most the measured number of subagents and heavy jobs; heavy jobs niced and capped; end-to-end tests measure the machine and report peak CPU and RAM; the user never feels lag |
 | Engineering quality | Complexity stated and never quadratic on unbounded input; no code smells; modular and reusable; libraries chosen by `dependency-evaluation`; container images pinned to version and digest |
 | Formats | Diagrams always in plain Mermaid; dates `YYYY-MM-DD`; times in the device's local time zone with the offset (`2026-11-28 05:08 +07:00`), with UTC kept beside machine and evidence times; currency `12,345.67 USD` |

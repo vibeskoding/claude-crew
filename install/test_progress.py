@@ -240,11 +240,10 @@ class RollupTests(unittest.TestCase):
         self.assertEqual((nodes["M1"].leaves, nodes["M1"].done, nodes["M1"].counts["unknown"]), (2, 1, 1))
 
     def test_percent_never_reaches_100_before_the_last_item(self):
-        self.assertEqual([pr.bar(n, 3) for n in (0, 1, 2, 3)],
-                         ["░░░░░░░░░░ 0%", "███░░░░░░░ 33%", "██████░░░░ 66%", "██████████ 100%"])
-        self.assertEqual(pr.bar(4, 11), "███░░░░░░░ 36%")
-        self.assertEqual(pr.bar(999, 1000), "█████████░ 99%")
-        self.assertEqual(pr.bar(0, 0), "░░░░░░░░░░ 0%")
+        self.assertEqual([pr.share(n, 3) for n in (0, 1, 2, 3)], ["0/3 · 0%", "1/3 · 33%", "2/3 · 66%", "3/3 · 100%"])
+        self.assertEqual(pr.share(4, 11), "4/11 · 36%")
+        self.assertEqual(pr.share(999, 1000), "999/1000 · 99%")
+        self.assertEqual(pr.share(0, 0), "0/0 · 0%")
 
     def test_a_node_percent_is_floored(self):
         nodes = self.nodes(("M1.T1", "a", "Done"), ("M1.T2", "b", "Done"), ("M1.T3", "c", "Todo"))
@@ -983,10 +982,10 @@ class OutputTests(Base):
         self.assertIn("1 finished milestone (M1)", out)
         # Open items in plan order: M2.P1 has 2, M2.P2 has 2, M3 has 1; at 0.3 a working day from Thursday 2026-12-03:
         # 2 -> ceil(6.7) = 7 days (12-14), 4 -> ceil(13.3) = 14 days (12-23), 5 -> ceil(16.7) = 17 days (12-28)
-        self.assertRegex(out, r"First release \(M2\)\s+█{5}░{5} 50%\s+running\s+est 2026-12-23")
-        self.assertRegex(out, r"  └ Storage \(M2\.P1\)\s+█{6}░{4} 66%\s+running\s+est 2026-12-14")
-        self.assertRegex(out, r"  └ Reports \(M2\.P2\)\s+░{10} 0%\s+todo\s+est 2026-12-23")
-        self.assertRegex(out, r"Scale \(M3\)\s+░{10} 0%\s+todo\s+est 2026-12-28")
+        self.assertRegex(out, r"First release \(M2\)\s+\d+/\d+ · 50%\s+running\s+est 2026-12-23")
+        self.assertRegex(out, r"  └ Storage \(M2\.P1\)\s+\d+/\d+ · 66%\s+running\s+est 2026-12-14")
+        self.assertRegex(out, r"  └ Reports \(M2\.P2\)\s+0/\d+ · 0%\s+todo\s+est 2026-12-23")
+        self.assertRegex(out, r"Scale \(M3\)\s+0/\d+ · 0%\s+todo\s+est 2026-12-28")
         self.assertNotIn("Sharding", out)            # a later milestone is one row
         self.assertIn("Blocked\n  Index (M2.P1.T4) [blocked]", out)
         self.assertIn("Running\n  Reader (M2.P1.T3) [running]", out)
@@ -1165,7 +1164,7 @@ class OutputTests(Base):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["milestones"], ["M7"])
 
-    def test_output_survives_a_terminal_without_the_bar_glyphs(self):
+    def test_output_survives_an_ascii_terminal(self):
         repo = self.fixture()
         raw = io.BytesIO()
         ascii_out = io.TextIOWrapper(raw, encoding="ascii", errors="strict")
@@ -1174,7 +1173,7 @@ class OutputTests(Base):
         ascii_out.flush()
         self.assertEqual(code, 0)
         text = raw.getvalue().decode("ascii")
-        self.assertIn("####....", text)
+        self.assertIn("4/8 - 50%", text)
         self.assertIn("` Storage", text)
 
 

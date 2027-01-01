@@ -38,6 +38,7 @@ Load a skill with the Skill tool before doing its task. Load only what the task 
 | Measure delivery performance with DORA and flow metrics | `agent-crew:engineering-metrics` |
 | Compare a team's net capacity in person-days with planned demand | `agent-crew:capacity-planning` |
 | Write a metrics update for stakeholders | `agent-crew:status-reporting` |
+| Show or list records with a summary and a grouped detail table | `agent-crew:data-listing` |
 
 ## When invoked
 1. Restate goal, scope, and acceptance. If anything that changes the result is missing, ask the orchestrator in one batch, each question with a recommended answer.

@@ -1,24 +1,27 @@
 ---
 name: ccrew-progress
-description: Answer "progress?" or "where are we?" in one screen from the plan files, git, and running agents: summary, table of milestones and programs with bars and labelled estimates, what runs, what is blocked, decisions waiting on the user.
+description: Answer "progress?" or "where are we?" in one screen from the plan files, git, and running agents: summary, table of milestones and programs with labelled estimates, what runs, what is blocked, decisions waiting on the user.
 ---
 
 # ccrew progress
 
 `ccrew progress` (or `python3 <runtime>/progress.py`) reads the plan files and the default branch's history and prints a roll-up. It never writes, fetches, or changes anything, and crew-guard treats it as read in every mode. `<runtime>` is `.claude/claude-crew/` in a project install, `<config>/claude-crew/` in a global one (`<config>` is `$CLAUDE_CONFIG_DIR` or `~/.claude`). Run it from the project root, or pass `--dir`.
 
+Two sources, one answer: `ccrew progress` is the whole plan (milestones, days, read from the plan files), `ccrew todo` the work in hand (steps, minutes, this session). "progress?" gets both, the work in hand first; leave out the one that does not exist, without a word about it. Neither changes the other.
+
 ## Rules
 - No runtime (neither `ccrew` on PATH nor `<runtime>/progress.py`; a plugin-only load has none): say so and point to the Install section of the claude-crew `README.md` (one prompt that runs `SETUP.md`). Do not emulate the tool by hand.
 - Gather first, never guess. Every figure in the answer comes from the tool, the watchdog, or a plan file you read in this turn. If a source is missing, say which one.
 - Every estimate is labelled as an estimate and carries its basis (the tool prints it). Where the date depends on a user action (a sign-off, a purchase, access), write "depends on you" instead of a date.
 - A running agent is a fact, not a forecast: say it runs, name what it works on, and never predict its result or finish time.
-- Status words, in the user's language: Done, Running, Review, Waiting for your decision, Not started, Deferred. The tool's `blocked` becomes "Waiting for your decision" only when the blocker is the user's; otherwise it is a blocker you are fixing (see Blocked below). `unknown` is never shown as a status: list it as a plan problem and propose the fix.
+- Status words, in the user's language (in the table an emoji, see Output): Done, Running, Review, Waiting for your decision, Not started, Deferred. The tool's `blocked` becomes "Waiting for your decision" only when the blocker is the user's; otherwise it is a blocker you are fixing (see Blocked below). `unknown` is never shown as a status: list it as a plan problem and propose the fix.
 - Plain names first, the ID in brackets after: `Storage engine (M2.P1)`. No file names, commands, flags, or tool narration in the answer.
 - Items the tool did not count (superseded rows) stay out of every figure; mention how many only when it changes the story.
 - Read-only means read-only: do not edit the plan to make the numbers look right. A plan that is out of date is a finding to report, with the fix proposed.
 
 ## Procedure
-1. **Plan and git.** `ccrew progress --json`. Exit 3 means no plan was found: say so, show the layout below, and offer to draft one; do not invent progress from memory. With an ID the user names (`M2`, `M2.P1`), run `ccrew progress ID --json`.
+First the work in hand: run `ccrew todo`; an open list goes on top of the answer, as it is printed. Then the plan:
+1. **Plan and git.** `ccrew progress --json`. Exit 3 means no plan was found: with an open list, that list is the whole answer; without one, say so, show the layout below, and offer to draft one. Do not invent progress from memory. With an ID the user names (`M2`, `M2.P1`), run `ccrew progress ID --json`.
 2. **Running agents.** `python3 <runtime>/agent_watch.py status` and `ListAgents`. Note which agents run, on what, and for how long.
 3. **Open decisions.** Search the plan files and the briefs for choices that wait on the user (approvals, scope, sign-off, money, legal, production access). Items the tool lists as `blocked` are the starting point; read their rows.
 4. **Compare.** Items in `plan_out_of_date` landed on the default branch but the plan still says otherwise: count them as done and report the drift. `in_flight` tells whether the default branch is pushed, which worktrees exist (and which sit outside `.cache/<YYYYMMDD>_worktrees/`), and which local branches are unmerged.
@@ -28,11 +31,12 @@ description: Answer "progress?" or "where are we?" in one screen from the plan f
 In the user's language; high level, short, quantitative.
 
 1. **Summary**, at most two sentences: whether work is running or stopped, what landed since the last report, and whether the default branch is pushed.
-2. **Table** `Item | Progress | Status | Estimate`:
+2. **Table** `Item | Progress | Status | Estimate`, column names in the user's language, status as one emoji (✅ done, 🔄 running, ⏳ not started, 👀 review, ❓ waiting for your decision, ⛔ blocked, 💤 deferred; explain 👀 ❓ ⛔ 💤 in one line under the table when they appear), in plan order:
    - Finished milestones collapse into one row.
    - The active milestone has one indented row per program: `└ Storage engine (M2.P1)`.
    - Later milestones get one row each.
-   - Progress is a 10-cell bar and a percentage (`███░░░░░░░ 36%`), from the tool.
+   - Progress is a count and a percentage (`4/11 · 36%`), from the tool; no bar of block characters.
+   - The last row is the summary: items done of all, percentage, latest estimate.
    - One line under the table gives the estimate basis (items landed per working day over the last 14 days, and that estimates add up in plan order with blocked and deferred items still in the queue). With fewer than 3 landed items there is no estimate: say why.
 3. **In progress**, at most five bullets in plain words: what is being built now, by whom (agents and owners), in review or waiting for review.
 4. **Blocked**: each blocker with the fix already in motion. "None" when there is none.

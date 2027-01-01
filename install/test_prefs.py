@@ -664,6 +664,190 @@ class SessionStartTests(Sandbox):
         self.assertNotIn("profile", context)
 
 
+class ProgressSettingTests(Sandbox):
+    SETTING = prefs.SETTINGS["todo_every"]
+
+    def store(self, seconds: int, scope: str = "global") -> None:
+        prefs.set_value(self.SETTING, seconds, scope, dict(self.env), str(self.proj))
+
+    def test_default_is_on_every_minute_and_local_beats_global(self):
+        self.assertEqual((self.resolve()["todo_every"], self.resolve().values["todo_every"].source), (60, "default"))
+        self.store(300)
+        self.store(0, "local")
+        self.assertEqual(self.resolve()["todo_every"], 0)
+        self.assertEqual(self.resolve(self.other)["todo_every"], 300)
+        self.assertIn('"setting": "todo_every"', self.log.read_text())
+
+    def test_valid_intervals_are_off_or_ten_seconds_to_an_hour(self):
+        for good in (0, 10, 11, 60, 3599, 3600):
+            with self.subTest(good=good):
+                self.write({"todo_every": good})
+                self.assertEqual(self.resolve()["todo_every"], good)
+        for bad in (1, 9, 3601, -10, True, False, "60", 60.0, None, [60]):
+            with self.subTest(bad=bad):
+                self.write({"todo_every": bad})
+                res = self.resolve()
+                self.assertEqual(res["todo_every"], 60)
+                self.assertTrue(any("todo_every" in w for w in res.warnings))
+
+    def test_interval_text_uses_the_largest_whole_unit(self):
+        rows = {10: "10s", 45: "45s", 59: "59s", 60: "1m", 61: "61s", 90: "90s", 120: "2m", 3600: "1h", 5400: "90m"}
+        self.assertEqual({k: prefs.interval_text(k) for k in rows}, rows)
+
+    def test_status_and_the_users_line_say_on_or_off(self):
+        self.assertIn("Progress updates: on, every 1m (default)", self.ok("status"))
+        self.assertIsNone(prefs.user_line(self.resolve()))
+        self.store(0)
+        self.assertIn("Progress updates: off (global)", self.ok("status"))
+        self.assertIn("todo_every off (global)", prefs.user_line(self.resolve()))
+        self.assertEqual(json.loads(self.ok("--json"))["todo_every"], {"value": 0, "source": "global"})
+
+    def test_prefs_has_no_subcommand_for_it(self):
+        code, _, _ = self.run_prefs("todo_every", "30", "--global")
+        self.assertEqual(code, 2)
+        self.assertFalse(self.file.exists())
+
+    def test_the_installers_value_is_the_global_one_only(self):
+        self.assertEqual(prefs.global_value("todo_every", self.file), 60)
+        self.store(0, "local")
+        self.assertEqual(prefs.global_value("todo_every", self.file), 60)
+        self.store(300)
+        self.assertEqual(prefs.global_value("todo_every", self.file), 300)
+        self.write("{broken")
+        self.assertEqual(prefs.global_value("todo_every", self.file), 60)
+
+
+class ProgressViewSettingTests(Sandbox):
+    SETTING = prefs.SETTINGS["todo_view"]
+
+    def store(self, view: str, scope: str = "global") -> None:
+        prefs.set_value(self.SETTING, view, scope, dict(self.env), str(self.proj))
+
+    def test_default_is_the_band_local_beats_global_and_changes_are_logged(self):
+        self.assertEqual((self.resolve()["todo_view"], self.resolve().values["todo_view"].source), ("band", "default"))
+        self.store("table")
+        self.store("band", "local")
+        self.assertEqual(self.resolve()["todo_view"], "band")
+        self.assertEqual(self.resolve(self.other)["todo_view"], "table")
+        self.assertIn('"setting": "todo_view"', self.log.read_text())
+
+    def test_only_band_and_table_are_valid(self):
+        for good in ("band", "table"):
+            with self.subTest(good=good):
+                self.write({"todo_view": good})
+                self.assertEqual(self.resolve()["todo_view"], good)
+        for bad in ("", "Table", "bands", 0, True, None, ["table"], {}):
+            with self.subTest(bad=bad):
+                self.write({"todo_view": bad})
+                res = self.resolve()
+                self.assertEqual(res["todo_view"], "band")
+                self.assertTrue(any("todo_view" in w for w in res.warnings))
+
+    def test_status_and_the_users_line_show_it_and_there_is_no_subcommand(self):
+        self.assertIn("Progress view: band (default)", self.ok("status"))
+        self.store("table")
+        self.assertIn("Progress view: table (global)", self.ok("status"))
+        self.assertIn("todo_view table (global)", prefs.user_line(self.resolve()))
+        self.assertEqual(json.loads(self.ok("--json"))["todo_view"], {"value": "table", "source": "global"})
+        self.assertEqual(self.run_prefs("todo_view", "band", "--global")[0], 2)
+
+
+class ProgressRuleTests(Sandbox):
+    """The SessionStart rule: only while the updates are on, naming a command that works here."""
+
+    def setUp(self):
+        super().setUp()
+        self.runtime = self.root / "base" / "claude-crew"
+        self.bin = self.root / "bin"
+        for folder in (self.runtime, self.bin):
+            folder.mkdir(parents=True)
+        (self.runtime / "todo.py").write_text("# stub\n")
+        patcher = mock.patch.object(prefs, "HERE", self.runtime)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.env["PATH"] = str(self.bin)
+
+    def rule(self) -> list:
+        return [line for line in prefs.hook_lines(self.resolve()) if "live progress" in line]
+
+    def shim(self, text: str) -> None:
+        path = self.bin / "ccrew"
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def own_shim(self, runtime: Path) -> None:
+        self.shim(f'#!/bin/sh\n{prefs.SHIM_MARK}\nexec python3 "{runtime / "ccrew.py"}" "$@"\n')
+
+    def absolute(self) -> str:
+        return f'python3 "{self.runtime / "todo.py"}"'
+
+    def test_the_rule_names_the_interval_and_the_command(self):
+        [line] = self.rule()
+        self.assertTrue(line.startswith("claude-crew live progress: on, every 1m. When a prompt asks for work"))
+        self.assertIn(f'`{self.absolute()} set "step=3m" "step=5m after 1" ...`', line)
+        self.assertIn(f"Run `{self.absolute()} done N` together", line)
+        self.assertNotIn("--start", line)
+        self.assertIn("the first time, and when the user's language changes, also name the table columns in that language: "
+                      '`--head "Step,Left,End,Status"`.', line)
+        self.assertIn('New work from the user goes where it belongs, often in the middle (`add "step=3m after 2 before 4"`), '
+                      "not at the end by habit; say in one line where it went.", line)
+        self.assertIn(f'while a list is open, "progress?" is answered from `{self.absolute()}`', line)
+        self.assertIn("Main session only, never a subagent.", line)
+        self.assertNotIn("\n", line)
+
+    def test_off_adds_nothing(self):
+        prefs.set_value(prefs.SETTINGS["todo_every"], 0, "local", dict(self.env), str(self.proj))
+        self.assertEqual(self.rule(), [])
+
+    def test_ccrew_todo_only_with_claude_crews_own_working_shim(self):
+        self.own_shim(self.runtime)
+        self.assertEqual(prefs.todo_command(str(self.bin)), "ccrew todo")
+        self.assertIn("run `ccrew todo set", self.rule()[0])
+        self.own_shim(self.root / "older")  # a runtime without todo.py
+        self.assertEqual(prefs.todo_command(str(self.bin)), self.absolute())
+        self.shim("#!/bin/sh\necho someone else's ccrew\n")
+        self.assertEqual(prefs.todo_command(str(self.bin)), self.absolute())
+        self.assertEqual(prefs.todo_command(""), self.absolute())
+
+    def test_a_project_install_names_the_relative_command_and_a_global_one_the_full_path(self):
+        manifest = self.runtime.parent / prefs.MANIFEST_FILE
+        manifest.write_text('{"scope": "project"}')
+        self.assertEqual(prefs.todo_command(""), "python3 .claude/claude-crew/todo.py")
+        manifest.write_text('{"scope": "global"}')
+        self.assertEqual(prefs.todo_command(""), self.absolute())
+
+
+class ParallelRuleTests(Sandbox):
+    """Work runs at the same time in every profile, agent decision, and confirmation level, also with progress off; only
+    the crew switch silences the rule, with everything else."""
+
+    def context(self) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            decide.main(["hook"], env=dict(self.env), cwd=str(self.proj), stdin="")
+        if not out.getvalue():
+            return ""
+        return json.loads(out.getvalue()).get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    def test_the_rule_is_there_in_every_combination(self):
+        (self.cfg / "claude-crew").mkdir()
+        for profile in prefs.PROFILES:
+            for decision in ("manual", "auto"):
+                for confirmation, every in (("strict", 60), ("ask", 0), ("yolo", 0), ("yolo", 60)):
+                    with self.subTest(profile=profile, decision=decision, confirmation=confirmation, every=every):
+                        self.write({"profile": profile, "todo_every": every})
+                        (self.cfg / "claude-crew" / "decide.json").write_text(json.dumps({"mode": decision}))
+                        (self.cfg / "claude-crew" / "mode.json").write_text(json.dumps({"mode": confirmation}))
+                        context = self.context()
+                        self.assertEqual(context.count(prefs.PARALLEL_RULE), 1)
+                        self.assertEqual("claude-crew live progress" in context, every > 0)
+
+    def test_the_rule_is_absent_while_the_crew_is_off(self):
+        (self.cfg / "claude-crew").mkdir()
+        (self.cfg / "claude-crew" / "crewoff.json").write_text(json.dumps({"state": "off"}))
+        self.assertNotIn("parallel work", self.context())
+
+
 class ShadowTests(Sandbox):
     def settings(self, data) -> Path:
         path = self.root / f"s{len(list(self.root.glob('s*.json')))}.json"

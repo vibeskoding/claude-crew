@@ -96,6 +96,7 @@
   "always_skills": [
     "operating-principles",
     "orchestration",
+    "data-listing",
     "ccrew-cleanup",
     "ccrew-agent-decision",
     "ccrew-delegate",
@@ -104,6 +105,7 @@
     "ccrew-progress",
     "ccrew-sessions",
     "ccrew-status",
+    "ccrew-todo",
     "ccrew-update"
   ]
 }

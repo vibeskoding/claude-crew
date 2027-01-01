@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""prefs: three settings that shape how Claude works, each global with a per-project override, like `ccrew decide`.
+"""prefs: five settings that shape how Claude works, each global with a per-project override, like `ccrew decide`.
 
     prefs.py [status] [--json]                        every setting in effect, where it comes from, shadowing settings
     prefs.py profile [fast|balanced|deep --local|--global]   model and effort of claude-crew's agents and the main session
@@ -9,10 +9,12 @@
                                                       model or effort of a claude-crew agent from the profile
 
 `ccrew profile|delegate|delete ...` run the matching subcommand. With no value a subcommand shows the setting.
+The two live progress settings have no subcommand here: `ccrew todo every` and `ccrew todo view` (todo.py) are their
+commands. `todo_every` is the seconds between updates (0 = off, default 60), `todo_view` is band (default) or table.
 
 Storage. Everything is in the user's global file <config>/claude-crew/prefs.json, never in a project folder (a repository
-can write that): {"profile", "delegate", "delete", "set_at", "projects": {"<project root>": {...}}}. `--global` writes the
-top level, `--local` the entry of this project (the project root as `ccrew decide --local` defines it); local wins over
+can write that): {"profile", "delegate", "delete", "todo_every", "todo_view", "set_at", "projects": {"<root>": {...}}}. `--global`
+writes the top level, `--local` the entry of this project (the project root as `ccrew decide --local` defines it); local wins over
 global, global over the default. A value that is not valid is skipped with a warning and the next scope applies; a file
 that cannot be read gives the defaults (balanced, 5, trash: the safe side) and a warning. Writes are atomic, mode 0600,
 and keep every other key; a file that cannot be read is never overwritten. Every change of a value is appended to
@@ -77,7 +79,14 @@ GIT_TIMEOUT_S = 5                      # `git check-ignore` for the note about s
 PROFILES = ("fast", "balanced", "deep")
 EFFORT_RANK = {"low": 0, "medium": 1, "high": 2, "xhigh": 3, "max": 4}
 MAX_DELEGATE = 50
+MIN_INTERVAL_S, MAX_INTERVAL_S = 10, 3600  # a progress update interval that is not off
+SHIM_MARK = "# claude-crew ccrew shim"     # in every `ccrew` that `ccrew install-shim` writes
+SHIM_READ_CHARS = 4096                     # a shim is a few lines; a larger file is not read further
+SHIM_RUNTIME_RE = re.compile(r'exec python3 "([^"]+)"')
+PROJECT_TODO_COMMAND = "python3 .claude/claude-crew/todo.py"  # a project install, run from the project root
+MANIFEST_FILE = ".claude-crew.json"        # the installer's manifest, next to the runtime folder; it names the scope
 DELETE_MODES = ("trash", "permanent")
+PROGRESS_VIEWS = ("band", "table")
 MAIN = "main"
 # The one source of truth for the profiles (locked 2026-12-22, effort calibration report): group -> (agents, values per
 # profile). A value is (model, effort); the main session has no model, only its effortLevel. Agent frontmatter equals
@@ -108,31 +117,106 @@ DELEGATE_RE = re.compile(r"[0-9]{1,2}")  # ASCII digits only: `٥` or `5.0` is n
 
 @dataclass(frozen=True)
 class Setting:
+    """One stored value. A subclass says which values are valid."""
     key: str
     default: object
-    choices: Sequence[str]                 # the values the command line takes; empty for the threshold
     label: str
 
     def valid(self, value) -> bool:
-        if self.choices:
-            return value in self.choices
-        return type(value) is int and 0 <= value <= MAX_DELEGATE  # bool is not a threshold
+        raise NotImplementedError
+
+    def shown(self, value) -> str:
+        """The value as `status` prints it."""
+        return str(value)
+
+
+@dataclass(frozen=True)
+class CommandSetting(Setting):
+    """A setting that `ccrew <key> VALUE` stores: a subclass parses the command-line word and names the values."""
 
     def parse(self, text: str):
         """The stored value of a command-line word; UsageError when it is not valid."""
-        if self.choices:
-            if text not in self.choices:
-                raise decide.UsageError(f"{self.key}: choose one of {', '.join(self.choices)}")
-            return text
+        raise NotImplementedError
+
+    def values_hint(self) -> str:
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class ChoiceSetting(CommandSetting):
+    choices: Sequence[str]
+
+    def valid(self, value) -> bool:
+        return value in self.choices
+
+    def parse(self, text: str) -> str:
+        if text not in self.choices:
+            raise decide.UsageError(f"{self.key}: choose one of {', '.join(self.choices)}")
+        return text
+
+    def values_hint(self) -> str:
+        return ", ".join(self.choices)
+
+
+@dataclass(frozen=True)
+class ThresholdSetting(CommandSetting):
+    def valid(self, value) -> bool:
+        return type(value) is int and 0 <= value <= MAX_DELEGATE  # bool is not a threshold
+
+    def parse(self, text: str) -> int:
         if not DELEGATE_RE.fullmatch(text) or int(text) > MAX_DELEGATE:
-            raise decide.UsageError(f"delegate: give a whole number from 0 to {MAX_DELEGATE} (0 = always delegate)")
+            raise decide.UsageError(f"{self.key}: give a whole number from 0 to {MAX_DELEGATE} (0 = always delegate)")
         return int(text)
+
+    def values_hint(self) -> str:
+        return f"0..{MAX_DELEGATE}"
+
+
+@dataclass(frozen=True)
+class IntervalSetting(Setting):
+    """Seconds between two progress updates, 0 for off. `todo.py every` is its only command."""
+
+    def valid(self, value) -> bool:
+        return type(value) is int and (value == 0 or MIN_INTERVAL_S <= value <= MAX_INTERVAL_S)
+
+    def shown(self, value) -> str:
+        return f"on, every {interval_text(value)}" if value else "off"
+
+
+@dataclass(frozen=True)
+class ViewSetting(Setting):
+    """How the progress is drawn: the band's rows or a table. `todo.py view` is its only command."""
+    choices: Sequence[str]
+
+    def valid(self, value) -> bool:
+        return value in self.choices
+
+
+def claude_version(command: str, timeout_s: float) -> Optional[tuple]:
+    """(2, 1, 287) from `<command> --version` (`2.1.287 (Claude Code)`), for doctor and the installer; None when the
+    command cannot be run in time or prints no version."""
+    try:
+        out = subprocess.run([command, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                             timeout=timeout_s).stdout
+        return tuple(int(part) for part in out.split()[0].split(".")[:3])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
+def interval_text(seconds: int) -> str:
+    """`45s`, `90s`, `1m`, `1h`: the largest unit that gives a whole number."""
+    for unit, size in (("h", 3600), ("m", 60)):
+        if seconds >= size and seconds % size == 0:
+            return f"{seconds // size}{unit}"
+    return f"{seconds}s"
 
 
 SETTINGS = {s.key: s for s in (
-    Setting("profile", "fast", PROFILES, "Agent-profile"),
-    Setting("delegate", 5, (), "Delegation threshold"),
-    Setting("delete", "trash", DELETE_MODES, "Delete mode"),
+    ChoiceSetting("profile", "fast", "Agent-profile", PROFILES),
+    ThresholdSetting("delegate", 5, "Delegation threshold"),
+    ChoiceSetting("delete", "trash", "Delete mode", DELETE_MODES),
+    IntervalSetting("todo_every", 60, "Progress updates"),
+    ViewSetting("todo_view", "band", "Progress view", PROGRESS_VIEWS),
 )}
 
 
@@ -149,6 +233,7 @@ class Resolved:
     file: Path
     warnings: List[str] = field(default_factory=list)
     last_delete_change: Optional[dict] = None
+    search_path: str = ""                  # PATH of the session: where `ccrew` is looked up for the progress rule
 
     def __getitem__(self, key: str):
         return self.values[key].value
@@ -204,7 +289,15 @@ def resolve(env: dict, cwd: str) -> Resolved:
     path, key, warnings = prefs_file(env), decide.project_key(env, cwd), []
     blocks = read_blocks(path, key, warnings)
     values = {k: pick(s, blocks, path, warnings) for k, s in SETTINGS.items()}
-    return Resolved(values, key, path, warnings, last_change(log_file(env), "delete", key))
+    return Resolved(values, key, path, warnings, last_change(log_file(env), "delete", key), env.get("PATH", ""))
+
+
+def global_value(key: str, path: Path):
+    """The value that every project gets from the file `path` (no project's own value is looked at), for the installer;
+    the default when none is valid."""
+    warnings: List[str] = []
+    blocks = read_blocks(path, "", warnings)
+    return pick(SETTINGS[key], dict(blocks, local={}), path, warnings).value
 
 
 def delete_mode(env: dict, cwd: str) -> str:
@@ -415,7 +508,7 @@ def change_text(entry: Optional[dict]) -> Optional[str]:
 
 
 def status_lines(res: Resolved) -> List[str]:
-    lines = [f"{SETTINGS[k].label}: {v.value} ({describe(v)})" for k, v in res.values.items()]
+    lines = [f"{SETTINGS[k].label}: {SETTINGS[k].shown(v.value)} ({describe(v)})" for k, v in res.values.items()]
     change = change_text(res.last_delete_change)
     return lines + ([f"Last change: {change}"] if change else []) + [f"Warning: {w}" for w in res.warnings]
 
@@ -444,6 +537,61 @@ DELETE_OFFER = ("Deletes are now for good. The existing trash/ stays until the u
                 "`ccrew cleanup --trash`, empty it with `ccrew cleanup --trash --apply` only after the user's yes.")
 
 
+PARALLEL_RULE = (
+    "claude-crew parallel work: always on, over any text that works one by one without a reason. Before you start, find "
+    "what does not depend on each other and run it at the same time: independent tool calls in one message, slow commands "
+    "in the background, independent work above the delegation threshold to one agent each, all spawned in one message. "
+    "One after the other only for a real dependency, edits to the same file, a measurement that other load would disturb, "
+    "or the machine limits in CLAUDE.md. The delivery order (one story or epic at a time) stays.")
+PROGRESS_RULE = (
+    "claude-crew live progress: on, every {interval}. When a prompt asks for work (not a question), run "
+    "`{command} set \"step=3m\" \"step=5m after 1\" ...` together with your first tool call: 1 to 20 short steps in the "
+    "user's language, each with your honest estimate (s, m, h) of your own working time; the first time, and when the "
+    "user's language changes, also name the table columns in that language: `--head \"Step,Left,End,Status\"`. Steps "
+    "without `after` start at once, so do them at the same time; give `after` (`after 1,2`) to a step that needs another one's result, "
+    "or that only you can do after the other. Run `{command} done N` together with the next tool call when a step ends; what waited for it starts "
+    "by itself (`add`, `drop N`, `eta N 5m`, `after N M` when the plan changes). New work from the user goes where it "
+    "belongs, often in the middle (`add \"step=3m after 2 before 4\"`), not at the end by habit; say in one line where it "
+    "went. Main session only, never a subagent. "
+    "Plain text in steps: no quotes, `$`, or backticks. A question gets no list; while a list is open, \"progress?\" is "
+    "answered from `{command}`, then the project's plan if it has one (`ccrew-progress`). When you end a turn with steps open, close your answer with the output of `{command}`.")
+
+
+def runs_todo(shim: Path) -> bool:
+    """True when `shim` is a `ccrew` that claude-crew wrote and the runtime it starts has todo.py (an older one has not)."""
+    try:
+        with open(shim, encoding="utf-8", errors="replace") as fh:
+            text = fh.read(SHIM_READ_CHARS)
+    except OSError:
+        return False
+    target = SHIM_RUNTIME_RE.search(text)
+    return SHIM_MARK in text and target is not None and Path(target[1]).with_name("todo.py").is_file()
+
+
+def script_command(runtime: Path) -> str:
+    """todo.py by its path, as Claude types it; the installer's allow rule for a global install uses the same words."""
+    return f'python3 "{runtime / "todo.py"}"'
+
+
+def todo_command(search_path: str) -> str:
+    """How Claude runs the progress list: `ccrew todo` when the `ccrew` on `search_path` is claude-crew's; else todo.py
+    of this runtime, relative to the project root for a project install (its committed allow rule holds no machine's
+    path), by its full path otherwise."""
+    found = shutil.which("ccrew", path=search_path)
+    if found and runs_todo(Path(found)):
+        return "ccrew todo"
+    project = read_json(HERE.parent / MANIFEST_FILE).get("scope") == "project"
+    return PROJECT_TODO_COMMAND if project else script_command(HERE)
+
+
+def progress_lines(res: Resolved) -> List[str]:
+    """The live progress rule for Claude; nothing while the updates are off."""
+    every = res["todo_every"]
+    if not every:
+        return []
+    return [PROGRESS_RULE.format(interval=interval_text(every), command=todo_command(res.search_path))]
+
+
 def hook_lines(res: Resolved) -> List[str]:
     """The SessionStart context lines (decide.py's hook adds them)."""
     profile, delegate, delete = res["profile"], res["delegate"], res["delete"]
@@ -451,14 +599,16 @@ def hook_lines(res: Resolved) -> List[str]:
     return ([f"claude-crew agent-profile: {profile} ({res.values['profile'].source}); a claude-crew subagent spawned without "
              "model or effort gets the profile's values.",
              f"claude-crew delegation threshold: {delegate} tool calls ({res.values['delegate'].source}).",
-             f"claude-crew delete mode: {delete} ({res.values['delete'].source}): {DELETE_RULES[str(delete)]}"]
+             f"claude-crew delete mode: {delete} ({res.values['delete'].source}): {DELETE_RULES[str(delete)]}",
+             PARALLEL_RULE]
+            + progress_lines(res)
             + ([f"claude-crew {change}."] if change else [])
             + [decide.warning_line(w) for w in res.warnings])
 
 
 def user_line(res: Resolved) -> Optional[str]:
     """The user's one-line view: only values that are not the default, the last delete change, and warnings."""
-    parts = [f"{k} {v.value} ({v.source})" for k, v in res.values.items() if v.source != "default"]
+    parts = [f"{k} {SETTINGS[k].shown(v.value)} ({v.source})" for k, v in res.values.items() if v.source != "default"]
     change = change_text(res.last_delete_change)
     parts += [change] if change else []
     parts += [decide.warning_line(w) for w in res.warnings]
@@ -584,8 +734,10 @@ def build_parser() -> argparse.ArgumentParser:
                                 parser_class=lambda **kw: decide.Parser(allow_abbrev=False, **kw))
     sub.add_parser("status", help="every setting, its source, warnings").add_argument("--json", action="store_true")
     for setting in SETTINGS.values():
+        if not isinstance(setting, CommandSetting):
+            continue
         p = sub.add_parser(setting.key, help=f"show or set the {setting.label.lower()}")
-        p.add_argument("value", nargs="?", help=", ".join(setting.choices) or f"0..{MAX_DELEGATE}")
+        p.add_argument("value", nargs="?", help=setting.values_hint())
         p.add_argument("--json", action="store_true")
         decide.scope_flags(p, PREFS_FILE.name)
     sub.add_parser("agent", help="PreToolUse hook on Agent|Task")

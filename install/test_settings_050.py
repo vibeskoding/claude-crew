@@ -106,8 +106,13 @@ class NeverAskedTests(base.Sandbox):
     def test_permission_requests_are_allowed_with_yolo_and_auto(self):
         self.configure("yolo", "auto")
         self.assertEqual(self.answer()["decision"], {"behavior": "allow"})
-        plan = self.answer(tool_name="ExitPlanMode", tool_input={"plan": "p"})
-        self.assertEqual(plan["decision"], {"behavior": "allow", "updatedInput": {"plan": "p"}})
+
+    def test_a_plan_waits_for_the_users_own_answer(self):
+        for confirmation, decision in (("yolo", "auto"), ("yolo", "manual"), ("ask", "auto"), ("strict", "manual")):
+            with self.subTest(confirmation=confirmation, decision=decision):
+                self.configure(confirmation, decision)
+                self.assertIsNone(self.answer(tool_name="ExitPlanMode", tool_input={"plan": "p"}))
+        self.assertIn("plan mode only when the user asks", decide.NEVER_ASK_REASON)
 
     def test_an_elicitation_is_accepted_only_when_it_needs_no_value(self):
         self.configure("yolo", "auto")

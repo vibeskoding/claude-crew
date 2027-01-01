@@ -1,0 +1,12 @@
+{
+  "name": "claude-crew-band",
+  "owner": { "name": "claude-crew" },
+  "description": "Mods that claude-crew installs from its runtime folder",
+  "plugins": [
+    {
+      "name": "ccrew-progress",
+      "source": "./ccrew-progress",
+      "description": "claude-crew live progress: the step list above the prompt"
+    }
+  ]
+}

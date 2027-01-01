@@ -452,6 +452,81 @@ class Prefs(Base):
             self.assertIn("agent-profile shadowed by CLAUDE_CODE_SUBAGENT_MODEL_FORCE", self.run_ccrew("status")[1])
 
 
+class LiveProgress(Base):
+    """`ccrew todo` reaches todo.py (its own tests: test_todo), `status` shows the interval, and `doctor` names a status
+    line that cannot show the progress."""
+
+    def status_line(self, command: str) -> None:
+        path = self.config / "settings.json"
+        data = json.loads(path.read_text())
+        data["statusLine"] = {"type": "command", "command": command}
+        path.write_text(json.dumps(data))
+
+    def band(self, enabled: bool) -> None:
+        path = self.config / "settings.json"
+        data = json.loads(path.read_text())
+        data["enabledPlugins"] = {"ccrew-progress@claude-crew": enabled}
+        path.write_text(json.dumps(data))
+
+    def warned(self) -> bool:
+        return "warn live progress is on" in self.run_ccrew("doctor")[1]
+
+    def every(self, value: int, scope: str) -> None:
+        prefs = ccrew.prefs_module()
+        prefs.set_value(prefs.SETTINGS["todo_every"], value, scope, ccrew.session_env(self.proj), str(self.proj))
+
+    def test_todo_and_every_argument_go_to_todo_py(self):
+        stub = mock.Mock()
+        stub.main.return_value = 7
+        with mock.patch.dict(sys.modules, {"todo": stub}):
+            self.assertEqual(self.run_ccrew("todo", "every", "--json")[0], 7)
+            stub.main.assert_called_once_with(["every", "--json"])
+            self.assertEqual(self.run_ccrew("--bogus", "todo")[0], 2)
+        stub.main.assert_called_once()
+
+    def test_status_shows_the_interval_in_text_and_json(self):
+        self.assertIn("Progress updates: on, every 1m (default)", self.run_ccrew("status")[1])
+        self.assertEqual(json.loads(self.run_ccrew("status", "--json")[1])["prefs"]["todo_every"],
+                         {"value": 60, "source": "default"})
+        self.every(0, "local")
+        self.assertIn("Progress updates: off (this project)", self.run_ccrew("status")[1])
+
+    def test_status_shows_the_progress_view_next_to_the_interval(self):
+        lines = self.run_ccrew("status")[1].splitlines()
+        every = next(i for i, line in enumerate(lines) if "Progress updates:" in line)
+        self.assertIn("Progress view: band (default)", lines[every + 1])
+        prefs = ccrew.prefs_module()
+        prefs.set_value(prefs.SETTINGS["todo_view"], "table", "global", ccrew.session_env(self.proj), str(self.proj))
+        self.assertIn("Progress view: table (global)", self.run_ccrew("status")[1])
+
+    def test_there_is_no_ccrew_todo_every_subcommand_of_the_setting_itself(self):
+        self.assertEqual(self.run_ccrew("todo_every", "30", "--global")[0], 2)
+        self.assertFalse((self.config / "claude-crew" / "prefs.json").exists())
+
+    def test_doctor_warns_when_a_global_install_has_no_place_to_show_progress(self):
+        self.register_guard("global")
+        self.assertTrue(self.warned())  # no band, no status line
+        self.band(False)
+        self.assertTrue(self.warned())
+        self.band(True)
+        self.assertFalse(self.warned())
+        self.band(False)
+        self.status_line("my-status.sh")
+        self.assertTrue(self.warned())
+        self.assertIn("! ccrew todo every on --global", self.run_ccrew("doctor")[1])
+        self.status_line(f'"/usr/bin/python3" -I "{self.config}/claude-crew/todo.py" line')
+        self.assertFalse(self.warned())
+
+    def test_doctor_does_not_warn_while_the_updates_are_off(self):
+        self.register_guard("global")
+        self.every(0, "global")
+        self.assertFalse(self.warned())
+
+    def test_doctor_does_not_warn_for_a_project_install(self):
+        self.register_guard("project")
+        self.assertFalse(self.warned())
+
+
 class Shim(Base):
     def test_writes_an_executable_shim_and_refuses_a_foreign_file(self):
         folder = self.tmp / "bin"
@@ -459,7 +534,8 @@ class Shim(Base):
         self.assertEqual(code, 0)
         shim = folder / "ccrew"
         self.assertTrue(os.access(shim, os.X_OK))
-        self.assertIn(ccrew.SHIM_MARK, shim.read_text())
+        self.assertIn(ccrew.prefs_module().SHIM_MARK, shim.read_text())
+        self.assertTrue(ccrew.prefs_module().runs_todo(shim))  # the progress rule can name `ccrew todo`
         code, out, _ = self.run_ccrew("install-shim", "--bin", str(folder))  # its own shim: rewritten
         self.assertEqual(code, 0)
         shim.write_text("#!/bin/sh\necho mine\n")

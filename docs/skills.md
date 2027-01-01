@@ -32,9 +32,10 @@
 | `ccrew-agent-profile` | 0 | Show or switch the agent profile (fast, balanced, deep) globally or for this project (installed with every full profile) |
 | `ccrew-delegate` | 0 | Show or set the delegation threshold N globally or for this project (installed with every full profile) |
 | `ccrew-delete` | 0 | Show or switch the delete mode (trash or permanent) and preview or empty trash/ (installed with every full profile) |
-| `ccrew-progress` | 0 | Answer "progress?" in one screen: milestones and programs with bars and labelled estimates, what runs, what is blocked, decisions waiting on the user (installed with every full profile) |
+| `ccrew-progress` | 0 | Answer "progress?" in one screen: the work in hand, then milestones and programs with labelled estimates, what runs, what is blocked, decisions waiting on the user (installed with every full profile) |
 | `ccrew-sessions` | 0 | Move or delete Claude Code sessions between project folders, with a backup and restore (installed with every full profile) |
 | `ccrew-status` | 0 | One answer for the claude-crew runtime: permission mode, guard, CLIs, doctor, decision mode, and whether an update is available (installed with every full profile) |
+| `ccrew-todo` | 0 | Show the live progress list of the current work, change how often it updates, or turn it on or off (installed with every full profile) |
 | `ccrew-update` | 0 | Update claude-crew now, verify version, guard, and runtime file hashes, and handle the backup (installed with every full profile) |
 | `change-management` | 2 | Run change enablement for a production change in ITIL 4 terms (verified live) |
 | `change-security-review` | 2 | Give an independent GO or NO-GO security verdict on one exact change artifact |
@@ -54,6 +55,7 @@
 | `cost-allocation` | 1 | Allocate cloud, SaaS, and shared technology costs to business units, products, and cost centres as… |
 | `cross-team-dependencies` | 1 | Identify, record, and manage dependencies between teams, vendors, and approvers |
 | `dashboard-design` | 4 | Design or review a dashboard or analytical report for a named audience |
+| `data-listing` | 1 | Show or list records with a summary and a grouped detail table, no second prompt (installed with every full profile) |
 | `data-quality-check` | 2 | Check whether a dataset is fit for use before analysis |
 | `data-reconciliation` | 3 | Reconcile reported figures to their source of truth |
 | `data-retention` | 3 | Implement a data retention schedule in the data layer |

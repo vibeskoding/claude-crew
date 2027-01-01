@@ -5258,7 +5258,11 @@
     ["read", "delegate"],
     ["change", "delegate", ["arg:*"]],
     ["read", "delete"],
-    ["change", "delete", ["arg:*"]]
+    ["change", "delete", ["arg:*"]],
+    ["read", "todo"],
+    ["change", "todo every", ["arg:*"]],
+    ["change", "todo view", ["arg:*"]],
+    ["change", "todo line"]
    ],
    "verb_at_start": true
   },
@@ -5750,6 +5754,17 @@
     ["change", "delegate", ["arg:*"]],
     ["read", "delete"],
     ["change", "delete", ["arg:*"]]
+   ]
+  },
+  "todo.py": {
+   "programs": ["todo.py"],
+   "unknown_verb": "unknown",
+   "verb_at_start": true,
+   "rules": [
+    ["read", ""],
+    ["change", "every", ["arg:*"]],
+    ["change", "view", ["arg:*"]],
+    ["change", "line"]
    ]
   }
  },
