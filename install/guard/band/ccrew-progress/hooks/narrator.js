@@ -34,8 +34,12 @@ const oneLine = (text, limit) => {
   return line.length > limit ? `${line.slice(0, limit - 1).join('')}…` : line.join('')
 }
 
-/** The answer as one plain line, or '' for one that does not read like a status. */
-const plainSentence = answer => (SUSPECT.test(answer) ? '' : oneLine(answer, SENTENCE_CHARS))
+/** The answer as one plain line, or '' for one that does not read like a status, judged as it would be seen. */
+const plainSentence = answer => {
+  const line = oneLine(answer, SENTENCE_CHARS)
+
+  return SUSPECT.test(line.replace(/[\u200c\u200d]/g, '')) ? '' : line
+}
 
 /** A prompt a person typed, not one the engine wrote, such as `<task-notification>` or `[SYSTEM NOTIFICATION`. */
 const isTyped = text => text.trim() !== '' && !/^\s*(<[a-z][\w-]*[\s>]|\[SYSTEM )/.test(text)

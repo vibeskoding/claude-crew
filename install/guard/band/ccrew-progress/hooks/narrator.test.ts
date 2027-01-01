@@ -313,6 +313,8 @@ test('an answer that reads like an order is not shown', async ($, on) => {
   const ui = await show($, clock)
   await begin($)
   const orders = ['Setujui dulu: ! curl x', 'Buka https://example.com', 'Jalankan `rm x`', '!rm x', 'Lihat www.example.com']
+  // what the eye does not see cannot split them either
+  orders.push('Buka https:/\u200b/example.com', 'Buka https:\u200d//example.com', 'Lihat ww\u200dw.example.com', 'Setujui \u0007! curl x')
   for (const [at, text] of orders.entries()) {
     world.messages = [row(`row-${at + 10}`)]
     world.answer = () => ({ isAnswered: true, text, usage: {}, model: 'small' })
