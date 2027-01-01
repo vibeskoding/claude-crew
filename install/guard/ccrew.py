@@ -22,6 +22,8 @@
     ccrew gpu probe|options|util            GPU for browser e2e runs, decided by a probe (CLAUDE_CREW_GPU=auto|on|off)
     ccrew todo [set|done|add|drop|eta ...]  live progress: the steps of the current work, the time left, and the end time
     ccrew todo every [30s|5m|on|off --local|--global]   how often it shows (default every 1m)
+    ccrew todo view [band|table --local|--global]       how it is drawn (default table)
+    ccrew todo note [on|off --local|--global]           the band's sentence on what Claude is doing (default on)
     ccrew decide [status] [--json]          the decision mode (ask or auto) and the standing approvals
     ccrew decide auto|ask --local|--global  set the decision mode; it never changes what the guard allows
     ccrew decide approve "TEXT" --local|--global   add a standing approval (only you: run it as `! ccrew decide approve ...`)
@@ -345,7 +347,7 @@ def progress_surface_warnings(project: Path, env: dict, hooks: list) -> list:
     settings = guard.config_dir(env) / "settings.json"
     data = load_json(settings)
     data = data if isinstance(data, dict) else {}
-    if todo_core.band_present(data) or todo_core.runs_todo(data.get("statusLine")):
+    if todo_core.surface_in(data):
         return []
     return [f"live progress is on, but {settings} neither enables the progress band nor has a status line that runs "
             "todo.py, so focus view shows no progress; fix: ! ccrew todo every on --global"]

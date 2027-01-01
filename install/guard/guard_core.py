@@ -2620,11 +2620,11 @@ CREWOFF_OFF_FLAGS = CREWOFF_INFO_FLAGS | {"--local", "--session"}
 CREWOFF_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 
-# todo.py (`ccrew todo`), the live progress list, writes only its own state; `every VALUE` alone stores a setting. It takes
-# its verb as the first word, and a first word starting with `-` only shows the list.
-TODO_READ_VERBS = frozenset({"show", "set", "done", "add", "drop", "eta", "after", "head", "rows", "prompt", "tick",
-                             "stop"})
-TODO_STORING_VERBS = frozenset({"every", "view"})  # with a value they store a setting
+# todo.py (`ccrew todo`), the live progress list, writes only its own state; `every`, `view`, and `note` with a value store a
+# setting. It takes its verb as the first word, and a first word starting with `-` only shows the list.
+TODO_READ_VERBS = frozenset({"show", "set", "done", "add", "drop", "eta", "after", "head", "rows", "settings", "prompt",
+                             "tick", "stop"})
+TODO_STORING_VERBS = frozenset({"every", "view", "note"})  # with a value they store a setting
 
 
 PREFS_VERBS = {"profile", "delegate", "delete"}
@@ -2649,9 +2649,9 @@ def prefs_request_class(key: str, args, via_xargs: bool):
 
 
 def todo_request_class(key: str, args, via_xargs: bool):
-    """`ccrew todo ...` and `todo.py ...`: read, except that `every` or `view` with a value is change, as for the other
-    settings (prefs_request_class). A first word that is no known verb (a variable, a glob, a brace, or `line`, which runs
-    the stored status line command), `every` or `view` anywhere but first, and words fed by xargs may store a setting, so
+    """`ccrew todo ...` and `todo.py ...`: read, except that `every`, `view`, or `note` with a value is change, as for the
+    other settings (prefs_request_class). A first word that is no known verb (a variable, a glob, a brace, or `line`, which
+    runs the stored status line command), a storing verb anywhere but first, and words fed by xargs may store a setting, so
     they are change. None when the call is not todo. O(len(args))."""
     if key == "todo.py":
         rest = args

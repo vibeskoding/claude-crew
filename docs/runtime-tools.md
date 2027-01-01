@@ -154,7 +154,7 @@ Exit codes: 0 ok, 2 usage (or an unknown ID), 3 no plan found (the expected layo
 
 While Claude works on a request, it keeps a short list of steps with its own time estimate for each, and you see it update. `todo.py` (next to the guard; also `ccrew todo`) holds the list; the `ccrew-todo` skill drives the setting from a conversation ("update every 30s", "turn progress off"). It is on, every 1 minute, by default; see [the setting](modes-and-switches.md#live-progress). This is the work in hand; [`ccrew progress`](#progress) rolls up the project plan.
 
-There are two views of the same list. In this example two steps run at the same time and `Review` waits for both. `band`, the default:
+There are two views of the same list. In this example two steps run at the same time and `Review` waits for both. `band`, the short view:
 
 ```text
 2/7 · 28% · ~10m → 14:33
@@ -165,7 +165,7 @@ There are two views of the same list. In this example two steps run at the same 
 ⏳ Release, Announce (2)     ~3m  14:33
 ```
 
-`table`:
+`table`, the default:
 
 | # | Step | Left | End | Status |
 |---|---|---|---|---|
@@ -194,7 +194,7 @@ ccrew todo set --head "Langkah,Sisa,Selesai,Status" "Spesifikasi=1m" "Modul todo
 
 The names are kept for later lists; `ccrew todo head "Step,Left,End,Status"` changes them for the open list. It takes exactly 4 names of 1 to 20 characters each (else exit 2). If none were ever given, the four headers are empty. Help and error messages stay in English.
 
-Choose with `ccrew todo view band|table [--local|--global]`; `ccrew todo view` shows the one in effect. It applies at once and everywhere the list shows. The table is an ordinary Markdown table above the prompt and in Claude's answer; the chat block and the status line cannot draw Markdown, so they show it as text with a full grid. `#` is the step's number. `Left` is the time left over the step's whole time, both corrected by history: `~2m/3m`, `0m/3m` when finished, `+2m/4m` when over. `End` is when a finished step ended or when an open one is expected to. While paused, open steps have no `End` and running ones show 💤. When there are still too many rows, the running steps that end first become one group too. Under 50 columns the band view is used.
+Choose with `ccrew todo view band|table [--local|--global]`; `ccrew todo view` shows the one in effect. It applies at once and everywhere the list shows. The table is an ordinary Markdown table in the panel above the prompt and when Claude shows the list in an answer; the chat block and the status line cannot draw Markdown, so they show it as text with a full grid. `#` is the step's number. `Left` is the time left over the step's whole time, both corrected by history: `~2m/3m`, `0m/3m` when finished, `+2m/4m` when over. `End` is when a finished step ended or when an open one is expected to. While paused, open steps have no `End` and running ones show 💤. When there are still too many rows, the running steps that end first become one group too. Under 50 columns the band view is used.
 
 The band view reads like this:
 
@@ -220,9 +220,12 @@ ccrew todo drop 3                                # remove step 3; its number is 
 ccrew todo eta 2 5m                              # new estimate for step 2
 ccrew todo every                                 # the interval in effect
 ccrew todo every 30s --local                     # store it: 30s, 5m, 45 (seconds), on (1m), off
+ccrew todo view band --global                    # store the view: band or table
+ccrew todo note off --global                     # the sentence: on or off; without a value, show it (--json too)
+ccrew todo settings --json                       # for the panel: {"every": 60, "note": true}
 ```
 
-Claude writes the list itself; you only need `ccrew todo` and `ccrew todo every`. Without the shim, run `python3 <config>/claude-crew/todo.py` (a project install: `.claude/claude-crew/todo.py`). The session is `--session ID`, else `CLAUDE_CODE_SESSION_ID`. An estimate is a whole number with `s`, `m`, or `h`, at most 24h. Exit codes: 0 ok, 1 a file cannot be read or written, 2 a wrong argument.
+`settings` works without a list; `every` is 0 when updates are off or the crew is off for the project or session. Claude writes the list itself; you only need `ccrew todo` and its settings `every`, `view`, and `note`. Without the shim, run `python3 <config>/claude-crew/todo.py` (a project install: `.claude/claude-crew/todo.py`). The session is `--session ID`, else `CLAUDE_CODE_SESSION_ID`. An estimate is a whole number with `s`, `m`, or `h`, at most 24h. Exit codes: 0 ok, 1 a file cannot be read or written, 2 a wrong argument.
 
 **Steps run together.** A step starts at once unless it names what it waits for, with `after` and step numbers. It starts by itself when each of those is done or dropped. `done` without a number is refused (exit 2) when several steps run, and `done N` on a waiting step is refused too and prints the list. If a running step is given an open dependency, it goes back to waiting and its time back to zero.
 
@@ -246,26 +249,40 @@ A new step takes the number of its place and the later steps move up by one; wha
 
 | Place | When |
 |---|---|
-| A band above the prompt (global install, Claude Code 2.1.287 or later): the main place | Redrawn when a turn starts or ends, after a tool call, and every minute or interval, whichever is shorter |
-| The status line (global install without the band) | The fallback: redrawn at least once per interval. Never both |
-| A block in the chat | With the band or the status line: when the list is new and when every step is done. With neither (a project install): also when the interval has passed, after a batch of tool calls |
-| The end of Claude's answer | When a turn ends with steps still open |
+| A panel above the prompt (global install, Claude Code 2.1.287 or later): the main place | Redrawn when a turn starts or ends, after a tool call, and every minute or interval, whichever is shorter |
+| The status line (global install without the panel) | The fallback: redrawn at least once per interval. Never both |
+| The status line, one line (panel hidden with `ctrl+x ctrl+a` or a click) | A one-line summary of the list |
+| A block in the chat (a project install only) | When the list is new, when every step is done, and when the interval has passed, after a batch of tool calls |
+| The end of Claude's answer (a project install only) | When a turn ends with steps still open |
 
-The band is a mod, installed as the plugin `ccrew-progress`. A mod runs inside Claude Code with your permissions; this one only runs `todo.py rows` and draws what it prints, nothing when that is empty or fails. It gives way to a survey prompt. `ccrew doctor` warns when updates are on and neither the band nor the status line is set up.
+Where the panel or the status line shows the list, nothing about it goes into the chat: no block at the start or the end, and Claude does not repeat the list in its answers.
 
-In the band view, the band and the status line show the same rows, grouped as above, at most 6.
+The panel is a mod, installed as the plugin `ccrew-progress`. A mod runs inside Claude Code with your permissions; this one runs `todo.py` (`rows` and `settings`), draws what `rows` prints (nothing when that is empty or fails), and asks the small model for the sentence. It gives way to a survey prompt. `ccrew doctor` warns when updates are on and neither the panel nor the status line is set up.
 
-In the band, running steps are bold and waiting steps dim. The status line marks them the same way, with no colour when `NO_COLOR` is set.
+**The sentence.** While Claude or one of its background agents works, the panel shows one sentence on what is happening right now, in your language, tagged `ccrew`: the first after 15 seconds, then a fresh one every interval. The small `haiku` model writes it, not the main model.
+
+| | |
+|---|---|
+| Sent to the model | A short digest: your last request, the running steps, Claude's last message, the last few tool calls (their description, or the start of the command or path), and what the running agents do, with detected secrets masked. Detection can miss a secret |
+| Where it goes | The same provider and account as the session |
+| Cost | One short request per interval (at most 120 tokens out), none when nothing new happened; counted in the session's usage |
+| Turn it off | `ccrew todo note off --global` (or `--local`): no sentence and no model call; the list stays |
+
+Only the panel asks for it, so a project install and a status line without the panel have no sentence.
+
+In the band view, the panel and the status line show the same rows, grouped as above, at most 6.
+
+In the panel's band view, running steps are bold and waiting steps dim. The status line marks them the same way, with no colour when `NO_COLOR` is set.
 
 A question gets no list. Ask "progress?" and Claude answers from `ccrew todo`, then adds the project's plan (`ccrew progress`) when it has one.
 
 **The estimates.** You see two: the running step's and the whole list's, each as time left and end time. The list's time left is the longest path through the open steps: steps that run side by side count once, steps that wait for each other add up. Each estimate is multiplied by a correction factor: the median of actual time over estimate for past steps (at most 20 are kept, numbers only), held between 0.25 and 4, and 1 until 5 steps have finished. Paused time does not count. They are estimates, not promises.
 
 **Limits**
-- Claude Code has no timer hook. During one long command no new chat block appears; only the band (or the status line) changes.
-- Focus view hides the chat block. The band and the status line still show there (observed 2027-01-01).
-- A project install adds no band and leaves the status line alone, so it has the chat block and the end of the answer only.
-- Without the band, a global install wraps your own status line: it keeps running, its output is printed first, and the progress rows follow. If it fails, prints nothing, or takes longer than 5 s, the progress rows still show. `ccrew todo every off --global` gives it back exactly as it was. A status line you changed afterwards is not touched by `off`; `ccrew todo every on --global` wraps the new one.
+- Claude Code has no timer hook. In a project install, no new chat block appears during one long command.
+- Focus view hides the chat block. The panel and the status line still show there (observed 2027-01-01).
+- A project install adds no panel and leaves the status line alone, so it has the chat block and the end of the answer only.
+- Without the panel, a global install wraps your own status line: it keeps running, its output is printed first, and the progress rows follow. If it fails, prints nothing, or takes longer than 5 s, the progress rows still show. `ccrew todo every off --global` gives it back exactly as it was. A status line you changed afterwards is not touched by `off`; `ccrew todo every on --global` wraps the new one.
 - Status line rows are at most `COLUMNS - 4` cells wide (`COLUMNS` default 120); names are cut with `…`, numbers never.
 - Only the main session keeps a list; subagents do not.
 

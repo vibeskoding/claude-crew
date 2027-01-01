@@ -83,7 +83,8 @@ STATUSLINE_STORE = "statusline.json"        # <runtime>/statusline.json: the use
 STATUSLINE_STORE_MODE = 0o600               # todo.py runs the command it holds only when no one else can read or write it
 BAND_DIR = "band"                           # <runtime>/band: a marketplace folder with the mod that draws the progress
 BAND_FILES = (".claude-plugin/marketplace.json", "ccrew-progress/.claude-plugin/plugin.json",
-              "ccrew-progress/hooks/hooks.json", "ccrew-progress/hooks/register.js")  # its tests are not installed
+              "ccrew-progress/hooks/hooks.json", "ccrew-progress/hooks/register.js",
+              "ccrew-progress/hooks/narrator.js")  # its tests are not installed
 BAND_MARKETPLACE = "claude-crew-band"
 BAND_PLUGIN_ID = f"ccrew-progress@{BAND_MARKETPLACE}"
 BAND_CLI_TIMEOUT_S = 60

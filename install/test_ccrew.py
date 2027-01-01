@@ -494,10 +494,14 @@ class LiveProgress(Base):
     def test_status_shows_the_progress_view_next_to_the_interval(self):
         lines = self.run_ccrew("status")[1].splitlines()
         every = next(i for i, line in enumerate(lines) if "Progress updates:" in line)
-        self.assertIn("Progress view: band (default)", lines[every + 1])
+        self.assertIn("Progress view: table (default)", lines[every + 1])
+        self.assertIn("Progress sentence: on (default)", lines[every + 2])
         prefs = ccrew.prefs_module()
-        prefs.set_value(prefs.SETTINGS["todo_view"], "table", "global", ccrew.session_env(self.proj), str(self.proj))
-        self.assertIn("Progress view: table (global)", self.run_ccrew("status")[1])
+        prefs.set_value(prefs.SETTINGS["todo_view"], "band", "global", ccrew.session_env(self.proj), str(self.proj))
+        prefs.set_value(prefs.SETTINGS["todo_note"], "off", "local", ccrew.session_env(self.proj), str(self.proj))
+        out = self.run_ccrew("status")[1]
+        self.assertIn("Progress view: band (global)", out)
+        self.assertIn("Progress sentence: off (this project)", out)
 
     def test_there_is_no_ccrew_todo_every_subcommand_of_the_setting_itself(self):
         self.assertEqual(self.run_ccrew("todo_every", "30", "--global")[0], 2)

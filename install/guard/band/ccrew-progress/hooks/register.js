@@ -1,30 +1,39 @@
-// The band above the prompt: what `todo.py rows --json` answers, refreshed on its own.
+// The panel above the prompt: what `todo.py rows --json` answers, refreshed on its own, under one sentence on what Claude
+// is doing (narrator.js). Hidden by the person, one line of it stays under the prompt.
 // The mod holds no estimate logic; `todo.py` (two folders above this plugin) decides what the rows say.
-// One process at a time, at most one refresh per second, and nothing runs before a band has been drawn.
+// One process at a time, at most one refresh per second, and nothing runs before a panel has been drawn.
+
+import { RULES, SENTENCE_CHARS, createNarrator } from './narrator.js'
 
 const MIN_GAP_MS = 1000
 const LONGEST_PERIOD_S = 60
 const RUN_TIMEOUT_MS = 5000
+const ANSWER_TIMEOUT_MS = 20_000
+const ANSWER_TOKENS = 120
 const INTERPRETERS = ['python3', 'python']
+const TAG = ' ccrew '
 
-const NOTHING = { lines: [], table: '' }
+const NOTHING = { lines: [], table: '', headline: '', running: [] }
+
+/** The rows that the longest sentence takes. */
+const sentenceRows = columns => Math.ceil((TAG.length + 1 + SENTENCE_CHARS) / columns)
 
 /**
- * `{view, text}` as the lines drawn as text or the table drawn as Markdown. Throws for an answer that is none, such as
- * the empty one without a list.
+ * `{view, text, line, running}` as the lines drawn as text or the table drawn as Markdown, the headline, and the running
+ * steps. Throws for an answer that is none, such as the empty one without a list.
  */
 const parseRows = answer => {
-  const { view, text } = JSON.parse(answer)
-  if (view === 'table') return { lines: [], table: text.trim() }
+  const { view, text, line: headline = '', running = [] } = JSON.parse(answer)
+  if (view === 'table') return { lines: [], table: text.trim(), headline, running }
 
-  return { lines: text.split('\n').filter(line => line.trim()), table: '' }
+  return { lines: text.split('\n').filter(line => line.trim()), table: '', headline, running }
 }
 
 /**
- * Keeps the rows current. `io` is the session's engine calls and `size` the band's `columns` and `maxRows`, 0 columns
+ * Keeps the rows current. `io` is the session's engine calls and `size` the panel's `columns` and `maxRows`, 0 columns
  * until a surface has drawn it. The timer runs every minute, or every interval when that is shorter.
  */
-const createRefresher = (io, size) => {
+const createRefresher = (io, size, changed) => {
   let content = NOTHING
   let interpreter = null
   let ticker = null
@@ -55,7 +64,7 @@ const createRefresher = (io, size) => {
   const show = next => {
     if (JSON.stringify(next) === JSON.stringify(content)) return
     content = next
-    io.redraw()
+    changed()
   }
 
   const schedule = seconds => {
@@ -66,14 +75,16 @@ const createRefresher = (io, size) => {
     ticker = io.every(periodMs, poke)
   }
 
-  const readPeriod = async () => {
-    let seconds = 0
+  /** `{every, note}`: the seconds between updates, 0 for off, and whether a sentence is wanted. Off until it is drawn. */
+  const settings = async () => {
     try {
-      seconds = Number(JSON.parse(await ask(['every', '--json'])).value)
+      if (!size().columns) return { every: 0, note: false }
+      const { every, note } = JSON.parse(await ask(['settings', '--json', '--session', await io.session()]))
+
+      return { every: Number(every) || 0, note: note === true }
     } catch {
-      // no answer: keep the longest period
+      return { every: 0, note: false }
     }
-    schedule(seconds)
   }
 
   const run = async () => {
@@ -84,10 +95,12 @@ const createRefresher = (io, size) => {
       lastStart = await io.now()
       if (needsPeriod) {
         needsPeriod = false
-        await readPeriod()
+        schedule((await settings()).every)
       }
       const session = await io.session()
-      show(parseRows(await ask(['rows', '--json', '--max-rows', String(size().maxRows), '--session', session])))
+      const { columns, maxRows } = size()
+      const room = Math.max(1, maxRows - sentenceRows(columns))
+      show(parseRows(await ask(['rows', '--json', '--max-rows', String(room), '--session', session])))
     } catch {
       show(NOTHING)
     } finally {
@@ -116,6 +129,7 @@ const createRefresher = (io, size) => {
 
   return {
     poke,
+    settings,
     clear: () => show(NOTHING),
     content: () => content,
     /** A turn starts or ends: the interval may have changed since the last one. */
@@ -128,9 +142,27 @@ const createRefresher = (io, size) => {
 
 export const register = on => {
   let size = { columns: 0, maxRows: 0 }
+  let isCollapsed = false
+  let pinned
   let band = null
+  let narrator = null
+  let setStatus = () => {}
+
+  /** Under the prompt: one line while the person has hidden the panel, nothing otherwise. */
+  const pin = () => {
+    const parts = [band?.content().headline, narrator?.sentence()].filter(Boolean)
+    const text = isCollapsed && parts.length ? parts.join(' · ') : undefined
+    if (text === pinned) return
+    pinned = text
+    setStatus(text)
+  }
 
   on('session.start', ($, e, next) => {
+    setStatus = text => $.ui.status(text)
+    const changed = () => {
+      $.ui.invalidate('ui.render')
+      pin()
+    }
     band = createRefresher(
       {
         python: (name, args, width) =>
@@ -142,9 +174,25 @@ export const register = on => {
         after: (ms, fn) => $.clock.after(ms, fn),
         every: (ms, fn) => $.clock.every(ms, fn),
         session: () => $.session.id(),
-        redraw: () => $.ui.invalidate('ui.render'),
       },
       () => size,
+      changed,
+    )
+    narrator = createNarrator(
+      {
+        after: (ms, fn) => $.clock.after(ms, fn),
+        messages: which => $.session.messages(which),
+        agents: () => $.agent.list(),
+        settings: () => band.settings(),
+        redact: text => $.session.redact(text),
+        complete: (prompt, signal) =>
+          $.model.complete(
+            { model: 'haiku', system: RULES, prompt, maxTokens: ANSWER_TOKENS, effort: 'low', timeoutMs: ANSWER_TIMEOUT_MS },
+            { signal },
+          ),
+      },
+      () => band.content().running,
+      changed,
     )
     band.poke()
 
@@ -153,19 +201,26 @@ export const register = on => {
 
   // /clear and /resume change the session: its rows go at once, the next refresh reads the new one.
   on('session.end', ($, e, next) => {
+    narrator?.reset()
     band?.clear()
 
     return next(e)
   })
 
   on('turn.start', ($, e, next) => {
-    if (e.agentId === undefined) band?.turnBoundary()
+    if (e.agentId === undefined) {
+      band?.turnBoundary()
+      narrator?.start(e.text)
+    }
 
     return next(e)
   })
 
   on('turn.complete', ($, e, next) => {
-    if (e.agentId === undefined) band?.turnBoundary()
+    if (e.agentId === undefined) {
+      narrator?.turnOver()
+      band?.turnBoundary()
+    }
 
     return next(e)
   })
@@ -191,14 +246,20 @@ export const register = on => {
       size = { columns, maxRows }
       band?.poke()
     }
+    if (isCollapsed !== e.props.isCollapsed) {
+      isCollapsed = e.props.isCollapsed
+      pin()
+    }
     const { lines, table } = band?.content() ?? NOTHING
-    if (hasSurvey || view.agentId !== undefined || (lines.length === 0 && !table)) return next(e)
+    const sentence = narrator?.sentence()
+    if (hasSurvey || view.agentId !== undefined || !(lines.length || table || sentence)) return next(e)
     const { Box, Markdown, Text } = $.ui.resolve(e)
     const style = line => ({ bold: line.startsWith('🔄'), dimColor: line.startsWith('⏳'), wrap: 'truncate-end' })
 
     return h(
       Box,
       { flexDirection: 'column' },
+      ...(sentence ? [h(Text, {}, h(Text, { inverse: true }, TAG), ` ${sentence}`)] : []),
       ...lines.slice(0, maxRows).map(line => h(Text, style(line), line)),
       ...(table ? [h(Markdown, { text: table })] : []),
     )

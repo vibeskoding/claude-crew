@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""prefs: five settings that shape how Claude works, each global with a per-project override, like `ccrew decide`.
+"""prefs: six settings that shape how Claude works, each global with a per-project override, like `ccrew decide`.
 
     prefs.py [status] [--json]                        every setting in effect, where it comes from, shadowing settings
     prefs.py profile [fast|balanced|deep --local|--global]   model and effort of claude-crew's agents and the main session
@@ -9,15 +9,16 @@
                                                       model or effort of a claude-crew agent from the profile
 
 `ccrew profile|delegate|delete ...` run the matching subcommand. With no value a subcommand shows the setting.
-The two live progress settings have no subcommand here: `ccrew todo every` and `ccrew todo view` (todo.py) are their
-commands. `todo_every` is the seconds between updates (0 = off, default 60), `todo_view` is band (default) or table.
+The three live progress settings have no subcommand here: `ccrew todo every`, `view`, and `note` (todo.py) are their
+commands. `todo_every` is the seconds between updates (0 = off, default 60), `todo_view` is table (default) or band, and
+`todo_note` is on (default) or off: the band's sentence on what Claude is doing.
 
 Storage. Everything is in the user's global file <config>/claude-crew/prefs.json, never in a project folder (a repository
-can write that): {"profile", "delegate", "delete", "todo_every", "todo_view", "set_at", "projects": {"<root>": {...}}}. `--global`
-writes the top level, `--local` the entry of this project (the project root as `ccrew decide --local` defines it); local wins over
-global, global over the default. A value that is not valid is skipped with a warning and the next scope applies; a file
-that cannot be read gives the defaults (balanced, 5, trash: the safe side) and a warning. Writes are atomic, mode 0600,
-and keep every other key; a file that cannot be read is never overwritten. Every change of a value is appended to
+can write that): {"profile", "delegate", "delete", "todo_every", "todo_view", "todo_note", "set_at",
+"projects": {"<root>": {...}}}. `--global` writes the top level, `--local` the entry of this project (the project root as
+`ccrew decide --local` defines it); local wins over global, global over the default. A value that is not valid is skipped
+with a warning and the next scope applies; a file that cannot be read gives the defaults (balanced, 5, trash: the safe
+side) and a warning. Writes are atomic, mode 0600, and keep every other key; a file that cannot be read is never overwritten. Every change of a value is appended to
 <config>/claude-crew/prefs.log (JSON lines: UTC time, setting, scope, project, old, new) after the file validated and
 before the write, so a command that fails logs nothing; the SessionStart context and `status` show the last change of
 the delete mode.
@@ -86,6 +87,7 @@ PROJECT_TODO_COMMAND = "python3 .claude/claude-crew/todo.py"  # a project instal
 MANIFEST_FILE = ".claude-crew.json"        # the installer's manifest, next to the runtime folder; it names the scope
 DELETE_MODES = ("trash", "permanent")
 PROGRESS_VIEWS = ("band", "table")
+SWITCH = ("on", "off")
 MAIN = "main"
 # The one source of truth for the profiles (locked 2026-12-22, effort calibration report): group -> (agents, values per
 # profile). A value is (model, effort); the main session has no model, only its effortLevel. Agent frontmatter equals
@@ -183,8 +185,8 @@ class IntervalSetting(Setting):
 
 
 @dataclass(frozen=True)
-class ViewSetting(Setting):
-    """How the progress is drawn: the band's rows or a table. `todo.py view` is its only command."""
+class TodoSetting(Setting):
+    """One word of the progress display: the view, or the sentence switch. `todo.py view|note` is its only command."""
     choices: Sequence[str]
 
     def valid(self, value) -> bool:
@@ -215,7 +217,8 @@ SETTINGS = {s.key: s for s in (
     ThresholdSetting("delegate", 5, "Delegation threshold"),
     ChoiceSetting("delete", "trash", "Delete mode", DELETE_MODES),
     IntervalSetting("todo_every", 60, "Progress updates"),
-    ViewSetting("todo_view", "band", "Progress view", PROGRESS_VIEWS),
+    TodoSetting("todo_view", "table", "Progress view", PROGRESS_VIEWS),
+    TodoSetting("todo_note", "on", "Progress sentence", SWITCH),
 )}
 
 
@@ -553,7 +556,9 @@ PROGRESS_RULE = (
     "belongs, often in the middle (`add \"step=3m after 2 before 4\"`), not at the end by habit; say in one line where it "
     "went. Main session only, never a subagent. "
     "Plain text in steps: no quotes, `$`, or backticks. A question gets no list; while a list is open, \"progress?\" is "
-    "answered from `{command}`, then the project's plan if it has one (`ccrew-progress`). When you end a turn with steps open, close your answer with the output of `{command}`.")
+    "answered from `{command}`, then the project's plan if it has one (`ccrew-progress`). {ending}")
+SHOWN_ENDING = "The screen shows it: unasked, put no list, table of it, or repeated status in answers."
+CHAT_ENDING = "When you end a turn with steps open, close your answer with the output of `{command}`."
 
 
 def runs_todo(shim: Path) -> bool:
@@ -584,11 +589,16 @@ def todo_command(search_path: str) -> str:
 
 
 def progress_lines(res: Resolved) -> List[str]:
-    """The live progress rule for Claude; nothing while the updates are off."""
+    """The live progress rule for Claude; nothing while the updates are off. Its ending depends on whether the progress
+    shows outside the chat (the user's global settings.json, next to the prefs file's folder)."""
     every = res["todo_every"]
     if not every:
         return []
-    return [PROGRESS_RULE.format(interval=interval_text(every), command=todo_command(res.search_path))]
+    import todo_core  # where progress shows is decided there; loaded only for this rule
+    command = todo_command(res.search_path)
+    shown = todo_core.surface_in(read_json(res.file.parents[1] / "settings.json"))
+    ending = SHOWN_ENDING if shown else CHAT_ENDING.format(command=command)
+    return [PROGRESS_RULE.format(interval=interval_text(every), command=command, ending=ending)]
 
 
 def hook_lines(res: Resolved) -> List[str]:

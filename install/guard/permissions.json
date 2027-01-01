@@ -5262,6 +5262,7 @@
     ["read", "todo"],
     ["change", "todo every", ["arg:*"]],
     ["change", "todo view", ["arg:*"]],
+    ["change", "todo note", ["arg:*"]],
     ["change", "todo line"]
    ],
    "verb_at_start": true

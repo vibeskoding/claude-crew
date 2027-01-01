@@ -723,8 +723,8 @@ class ProgressViewSettingTests(Sandbox):
     def store(self, view: str, scope: str = "global") -> None:
         prefs.set_value(self.SETTING, view, scope, dict(self.env), str(self.proj))
 
-    def test_default_is_the_band_local_beats_global_and_changes_are_logged(self):
-        self.assertEqual((self.resolve()["todo_view"], self.resolve().values["todo_view"].source), ("band", "default"))
+    def test_default_is_the_table_local_beats_global_and_changes_are_logged(self):
+        self.assertEqual((self.resolve()["todo_view"], self.resolve().values["todo_view"].source), ("table", "default"))
         self.store("table")
         self.store("band", "local")
         self.assertEqual(self.resolve()["todo_view"], "band")
@@ -740,16 +740,51 @@ class ProgressViewSettingTests(Sandbox):
             with self.subTest(bad=bad):
                 self.write({"todo_view": bad})
                 res = self.resolve()
-                self.assertEqual(res["todo_view"], "band")
+                self.assertEqual(res["todo_view"], "table")
                 self.assertTrue(any("todo_view" in w for w in res.warnings))
 
     def test_status_and_the_users_line_show_it_and_there_is_no_subcommand(self):
-        self.assertIn("Progress view: band (default)", self.ok("status"))
-        self.store("table")
-        self.assertIn("Progress view: table (global)", self.ok("status"))
-        self.assertIn("todo_view table (global)", prefs.user_line(self.resolve()))
-        self.assertEqual(json.loads(self.ok("--json"))["todo_view"], {"value": "table", "source": "global"})
+        self.assertIn("Progress view: table (default)", self.ok("status"))
+        self.store("band")
+        self.assertIn("Progress view: band (global)", self.ok("status"))
+        self.assertIn("todo_view band (global)", prefs.user_line(self.resolve()))
+        self.assertEqual(json.loads(self.ok("--json"))["todo_view"], {"value": "band", "source": "global"})
         self.assertEqual(self.run_prefs("todo_view", "band", "--global")[0], 2)
+
+
+class ProgressNoteSettingTests(Sandbox):
+    SETTING = prefs.SETTINGS["todo_note"]
+
+    def store(self, value: str, scope: str = "global") -> None:
+        prefs.set_value(self.SETTING, value, scope, dict(self.env), str(self.proj))
+
+    def test_default_is_on_local_beats_global_and_changes_are_logged(self):
+        self.assertEqual((self.resolve()["todo_note"], self.resolve().values["todo_note"].source), ("on", "default"))
+        self.store("off")
+        self.store("on", "local")
+        self.assertEqual(self.resolve()["todo_note"], "on")
+        self.assertEqual(self.resolve(self.other)["todo_note"], "off")
+        self.assertIn('"setting": "todo_note"', self.log.read_text())
+
+    def test_only_on_and_off_are_valid(self):
+        for good in ("on", "off"):
+            with self.subTest(good=good):
+                self.write({"todo_note": good})
+                self.assertEqual(self.resolve()["todo_note"], good)
+        for bad in ("", "Off", "no", 0, False, True, None, ["off"]):
+            with self.subTest(bad=bad):
+                self.write({"todo_note": bad})
+                res = self.resolve()
+                self.assertEqual(res["todo_note"], "on")
+                self.assertTrue(any("todo_note" in w for w in res.warnings))
+
+    def test_status_and_the_users_line_show_it_and_there_is_no_subcommand(self):
+        self.assertIn("Progress sentence: on (default)", self.ok("status"))
+        self.store("off")
+        self.assertIn("Progress sentence: off (global)", self.ok("status"))
+        self.assertIn("todo_note off (global)", prefs.user_line(self.resolve()))
+        self.assertEqual(json.loads(self.ok("--json"))["todo_note"], {"value": "off", "source": "global"})
+        self.assertEqual(self.run_prefs("todo_note", "on", "--global")[0], 2)
 
 
 class ProgressRuleTests(Sandbox):
@@ -794,6 +829,30 @@ class ProgressRuleTests(Sandbox):
         self.assertIn(f'while a list is open, "progress?" is answered from `{self.absolute()}`', line)
         self.assertIn("Main session only, never a subagent.", line)
         self.assertNotIn("\n", line)
+
+    def test_without_a_surface_a_turn_with_open_steps_ends_with_the_list(self):
+        ending = prefs.CHAT_ENDING.format(command=self.absolute())
+        for settings in (None, "{", "[1]", "{}", '{"enabledPlugins": {"ccrew-progress@x": false}}',
+                         '{"statusLine": {"command": "mine.sh"}}'):
+            with self.subTest(settings=settings):
+                if settings is not None:
+                    (self.cfg / "settings.json").write_text(settings)
+                [line] = self.rule()
+                self.assertTrue(line.endswith(ending), line)
+                self.assertNotIn(prefs.SHOWN_ENDING, line)
+
+    def test_with_a_surface_the_list_stays_out_of_the_answers(self):
+        for settings in ({"enabledPlugins": {"ccrew-progress@x": True}},
+                         {"statusLine": {"command": 'python3 -I "/x/claude-crew/todo.py" line'}}):
+            with self.subTest(settings=settings):
+                (self.cfg / "settings.json").write_text(json.dumps(settings))
+                [line] = self.rule()
+                self.assertTrue(line.endswith(prefs.SHOWN_ENDING), line)
+                self.assertNotIn("close your answer", line)
+                self.assertIn(f'"progress?" is answered from `{self.absolute()}`', line)
+
+    def test_the_rule_is_no_longer_with_a_surface(self):
+        self.assertLessEqual(len(prefs.SHOWN_ENDING), len(prefs.CHAT_ENDING.format(command="ccrew todo")))
 
     def test_off_adds_nothing(self):
         prefs.set_value(prefs.SETTINGS["todo_every"], 0, "local", dict(self.env), str(self.proj))

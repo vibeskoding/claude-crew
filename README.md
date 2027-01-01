@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| Version | 0.7.3 |
+| Version | 0.8.0 |
 | Agents | 36 in 8 categories. Model and effort come from the profile in effect (`ccrew profile`; see [Profiles](docs/modes-and-switches.md#profiles)); the frontmatter holds `balanced` |
 | Skills | 189, including `operating-principles` (preloaded by every agent), `orchestration` (the main-session playbook), the `ccrew-*` command skills (`ccrew-status`, `ccrew-update`, `ccrew-agent-decision`, `ccrew-sessions` to move or delete sessions, `ccrew-cleanup` to free disk, `ccrew-progress` for where are we, `ccrew-todo` for the live progress list), and `reverse-engineering` (re-implement, fork, or reach parity with another product) |
 | Install | One prompt to Claude Code (`SETUP.md`) into a project or globally; or load the folder as a plugin |
@@ -45,7 +45,7 @@ Requirements: `git` 2.18 or later, Python 3.8 or later (`python3` on PATH, for t
 | [`ccrew sessions`](docs/runtime-tools.md#sessions) | Move or delete sessions between project folders |
 | [`ccrew cleanup`](docs/runtime-tools.md#cleanup) | Free disk (dry run without `--apply`) |
 | [`ccrew progress`](docs/runtime-tools.md#progress) | Read-only roll-up of the project plan |
-| [`ccrew todo`](docs/runtime-tools.md#live-progress) | Live list of the current work with time left, shown above the prompt (global install); how often it updates |
+| [`ccrew todo`](docs/runtime-tools.md#live-progress) | Live table of the current work with time left and one sentence on what Claude is doing, shown above the prompt (global install); view, update interval, and the sentence on or off |
 | [`ccrew gpu`](docs/runtime-tools.md#gpu-for-browser-tests) | GPU for browser tests, decided by a probe |
 | [`ccrew install-shim`](SETUP.md) | Put the `ccrew` command in `~/.local/bin` |
 

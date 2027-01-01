@@ -39,7 +39,7 @@ RUNNING_FIRST = {RUNNING: 0, WAITING: 1, DONE: 2}  # which rows stay when not ev
 NO_HEAD = ("",) * 4                     # the column names after `#`, until someone gives them in the user's language
 HEAD_TEXT = 20
 STATUS_MARGIN = 4                       # the status line gets COLUMNS less this (Claude Code's limit)
-VIEW_SETTING = "todo_view"
+VIEW_SETTING, NOTE_SETTING = "todo_view", "todo_note"
 BAND, TABLE = "band", "table"
 TABLE_MIN_WIDTH = 50                    # narrower than this the table gives way to the band view
 LINE_TABLE_ROWS = 6                     # table rows in the status line
@@ -78,7 +78,7 @@ FILE_TYPE, REGULAR_FILE = 0o170000, 0o100000
 SHARED_ACCESS = 0o066                   # read or write by group or others
 ORIGINAL_TIMEOUT_S = 5
 TERMINATE_WAIT_S = 0.2
-USAGE = "todo.py [show|set|done|add|drop|eta|after|head|every|view|rows] ... (ccrew todo); `ccrew todo --help` explains each"
+USAGE = "todo.py [show|set|done|add|drop|eta|after|head|every|view|note|rows] ... (ccrew todo); see `ccrew todo --help`"
 
 
 class TodoError(Exception):
@@ -219,7 +219,7 @@ class Lock:
 
 def new_state() -> dict:
     return {"steps": [], "next": 1, "spent": 0.0, "since": None, "paused": False, "fresh": False, "ended": False,
-            "shown": 0.0, "factor": 1.0, "every": DEFAULT_EVERY, "view": BAND, "off": False, "owner": "", "command": "",
+            "shown": 0.0, "factor": 1.0, "every": DEFAULT_EVERY, "view": TABLE, "off": False, "owner": "", "command": "",
             "surface": False, "nudged": False, "batches": 0, "singles": 0, "fanned": False, "serial_told": False,
             "head": list(NO_HEAD)}
 
@@ -1116,12 +1116,12 @@ def serial_work(state: dict, calls: list) -> str:
 
 
 def due_block(state: dict, at: float, width: int) -> str:
-    """The block when the list is new or finished (shown once), and, where nothing else shows the progress, when the
-    interval has passed."""
+    """The chat block, only where nothing else shows the progress: when the list is new or finished (shown once), and
+    when the interval has passed."""
     finished = not open_steps(state)
-    if finished and state["ended"]:
+    if state["surface"] or finished and state["ended"]:
         return ""
-    interval_passed = not state["surface"] and at - state["shown"] >= state["every"]
+    interval_passed = at - state["shown"] >= state["every"]
     if not (state["fresh"] or finished or interval_passed):
         return ""
     state.update(shown=at, fresh=False, ended=finished)
@@ -1232,14 +1232,19 @@ def band_present(settings) -> bool:
                                              for name, enabled in plugins.items())
 
 
+def surface_in(settings: dict) -> bool:
+    """True when these user settings show the progress outside the chat: a band or a wrapped status line."""
+    return band_present(settings) or runs_todo(settings.get("statusLine"))
+
+
 def has_surface(env: dict) -> bool:
-    """True when a band or a wrapped status line shows the progress, so the chat needs no repeated blocks."""
+    """True when a band or a wrapped status line shows the progress, so the chat needs no blocks."""
     prefs, decide = load_modules()
     try:
         settings = decide.load_object(prefs.config_dir(env) / "settings.json")
     except decide.DecideError:
         return False
-    return band_present(settings) or runs_todo(settings.get("statusLine"))
+    return surface_in(settings)
 
 
 def surface_sync(env: dict, seconds: int) -> str | None:
@@ -1385,14 +1390,28 @@ def line_rows(event: dict, env: dict, cwd: str) -> list:
 
 def run_rows(arguments: list, env: dict, cwd: str) -> None:
     """The progress for the band, which passes its width in COLUMNS and its height in --max-rows: the text, or with
-    --json {"view", "text"}."""
+    --json {"view", "text", "line", "running"}: also row 1 of the band view and the texts of the running steps."""
     _, options, values = parse_arguments(arguments)
     state = visible_state(values.get("--session") or env.get("CLAUDE_CODE_SESSION_ID"), env, cwd)
     if not state:
         return
-    height = values.get("--max-rows", "")
-    answer = band_answer(state, now(), columns(env), int(height) if height.isdigit() else None)
-    say(json.dumps(answer, ensure_ascii=False) if "--json" in options else answer["text"])
+    height, at = values.get("--max-rows", ""), now()
+    answer = band_answer(state, at, columns(env), int(height) if height.isdigit() else None)
+    if "--json" not in options:
+        say(answer["text"])
+        return
+    running = [step["text"] for step in steps_in(state, RUNNING)]
+    say(json.dumps(dict(answer, line=headline(state, at), running=running), ensure_ascii=False))
+
+
+def run_settings(arguments: list, env: dict, cwd: str) -> None:
+    """What the band asks at each turn start and end, also without a list: {"every", "note"}; `every` is 0 while the
+    updates are off, or the crew is off for this project or session."""
+    prefs, decide = load_modules()
+    values = parse_arguments(arguments)[2]
+    settings = prefs.resolve(env, cwd)
+    off = decide.crew_is_off(env, cwd, values.get("--session") or env.get("CLAUDE_CODE_SESSION_ID"))
+    say(json.dumps({"every": 0 if off else settings[SETTING], "note": settings[NOTE_SETTING] == "on"}))
 
 
 def run_line(raw: bytes, env: dict, cwd: str) -> None:
@@ -1609,9 +1628,10 @@ def parse_interval(text: str) -> int:
     return int(number) * UNITS[unit]
 
 
-# verb -> (setting, its key in the state, parser of the word, the values it takes)
+# verb -> (setting, its key in the state or None, parser of the word, the values it takes)
 SETTING_VERBS = {"every": (SETTING, "every", parse_interval, "off or 10s to 60m"),
-                 "view": (VIEW_SETTING, "view", str, "band or table")}
+                 "view": (VIEW_SETTING, "view", str, "band or table"),
+                 "note": (NOTE_SETTING, None, str, "on or off")}
 
 
 def store_setting(verb: str, word: str, options: set, session: str | None, env: dict, cwd: str) -> None:
@@ -1629,7 +1649,7 @@ def store_setting(verb: str, word: str, options: set, session: str | None, env: 
     effective = prefs.resolve(env, cwd)[key]
     if effective != value:
         say(f"This project still uses its own setting: {setting.shown(effective)}.")
-    if valid_id(session):
+    if field and valid_id(session):
         update_state(env, session, lambda state: state.update({field: effective}))
     if verb == "every" and scope == "global":
         note = surface_sync(env, value)
@@ -1663,7 +1683,7 @@ def cmd_setting(verb: str, words: list, options: set, session: str | None, env: 
 
 OPTIONS = {"show": {"--json", "--all"}, "set": {"--head"}, "done": set(), "add": set(), "drop": set(), "eta": set(),
            "after": set(), "head": set(), "every": {"--local", "--global", "--json"},
-           "view": {"--local", "--global", "--json"}}
+           "view": {"--local", "--global", "--json"}, "note": {"--local", "--global", "--json"}}
 LIST_COMMANDS = {"done": cmd_done, "add": cmd_add, "drop": cmd_drop, "eta": cmd_eta, "after": cmd_after}
 
 
@@ -1708,10 +1728,12 @@ def main(argv=None, env: dict | None = None, cwd: str | None = None, stdin: str 
     env = dict(os.environ if env is None else env)
     cwd = cwd or os.getcwd()
     verb = argv[0] if argv else ""
-    if verb in HOOKS or verb in ("line", "rows"):
+    if verb in HOOKS or verb in ("line", "rows", "settings"):
         try:
             if verb == "rows":
                 run_rows(argv[1:], env, cwd)
+            elif verb == "settings":
+                run_settings(argv[1:], env, cwd)
             elif verb == "line":
                 run_line(read_input(stdin), env, cwd)
             else:

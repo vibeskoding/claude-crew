@@ -84,6 +84,8 @@ def group_gone(pid: int) -> bool:
 
 
 class Sandbox(unittest.TestCase):
+    STORED_VIEW = "band"  # most tests read the short view; None leaves the default
+
     def setUp(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
         self.root = Path(tempfile.mkdtemp(dir=SCRATCH)).resolve()
@@ -91,6 +93,9 @@ class Sandbox(unittest.TestCase):
         self.cfg, self.proj, self.cache = self.root / "cfg", self.root / "proj", self.root / "cache"
         for folder in (self.cfg, self.proj / ".git"):
             folder.mkdir(parents=True)
+        if self.STORED_VIEW:
+            (self.cfg / "claude-crew").mkdir()
+            (self.cfg / "claude-crew" / "prefs.json").write_text(json.dumps({"todo_view": self.STORED_VIEW}))
         self.env = {"HOME": str(self.root / "home"), "CLAUDE_CONFIG_DIR": str(self.cfg),
                     "CLAUDE_CREW_CACHE": str(self.cache), "CLAUDE_CODE_SESSION_ID": SESSION, "PATH": ""}
         self.clock = float(T0)
@@ -256,7 +261,8 @@ class ListTests(Sandbox):
         for argv in (("--session", "x", "every", "5m", "--global"), ("--json", "set", "a=1m")):
             with self.subTest(argv=argv):
                 self.fails(2, *argv)
-        self.assertFalse((self.cfg / "claude-crew").exists())
+        self.assertEqual(prefs.resolve(dict(self.env), str(self.proj))["todo_every"], 60)
+        self.assertFalse((self.cfg / "claude-crew" / "prefs.log").exists())
         self.assertFalse(self.state_file.exists())
 
     def test_the_session_comes_from_the_option_else_the_environment_and_must_be_valid(self):
@@ -614,7 +620,8 @@ class TableTests(Sandbox):
             f"| 5 | Release | ~9m/9m | 12:40 | {WAIT} |",
             f"| | **{DONE} 1 \u00b7 {RUN} 2 \u00b7 {WAIT} 2 \u00b7 20%** | **~19m/20m** | **12:40** | {RUN} |",
         ]))
-        self.assertEqual(self.rows_json(), {"view": "table", "text": self.ok()})
+        answer = self.rows_json()
+        self.assertEqual((answer["view"], answer["text"]), ("table", self.ok()))
         self.assertEqual(self.ok("rows"), self.ok())
 
     def test_the_chat_block_and_the_status_line_draw_a_full_grid(self):
@@ -1271,7 +1278,7 @@ class InstalledSandbox(Sandbox):
     def setUp(self):
         super().setUp()
         self.runtime = self.cfg / "claude-crew"
-        self.runtime.mkdir()
+        self.runtime.mkdir(exist_ok=True)
         copy_runtime(self.runtime)
         self.settings = self.cfg / "settings.json"
         self.store = self.runtime / "statusline.json"
@@ -1427,20 +1434,47 @@ class RowsTests(Sandbox):
         self.ok("every", "off", "--local")
         self.assertEqual(self.rows_command(), "")
 
-    def test_the_chat_block_repeats_only_where_nothing_else_shows_the_progress(self):
+    def test_json_rows_also_give_row_1_and_the_running_steps(self):
+        self.ok("set", "Tulis ü-名前=3m", "Tes=2m", "Rilis=1m after 1,2")
+        answer = json.loads(self.rows_command("--json"))
+        self.assertEqual(sorted(answer), ["line", "running", "text", "view"])
+        self.assertEqual(answer["line"], head(0, 3, left("~4m", "14:04")))
+        self.assertEqual(answer["running"], ["Tulis ü-名前", "Tes"])
+        self.assertEqual(answer["text"].split("\n")[0], answer["line"])
+        self.assertNotIn("line", self.rows_command().split("\n")[0])
+        self.ok("view", "table", "--local")
+        self.assertEqual(json.loads(self.rows_command("--json"))["line"], answer["line"])
+        self.hook("stop")
+        paused = json.loads(self.rows_command("--json"))
+        self.assertEqual((paused["line"], paused["running"]), (head(0, 3, PAUSE), answer["running"]))
+        self.ok("done", "1", "2")
+        self.later(5)
+        self.ok("done")
+        done = json.loads(self.rows_command("--json"))
+        self.assertEqual((done["line"], done["running"]), (finished(3, "5s"), []))
+
+    def test_the_chat_gets_blocks_only_where_nothing_else_shows_the_progress(self):
         band = {"enabledPlugins": {"ccrew-progress@ccrew": True}}
+        off = {"enabledPlugins": {"ccrew-progress@ccrew": False}, "statusLine": {"command": "mine.sh"}}
         line = {"statusLine": {"command": 'python3 -I "/x/claude-crew/todo.py" line'}}
-        for settings, repeats in ((None, True), ({}, True), (band, False), (line, False)):
+        for settings, chat in ((None, True), ({}, True), (off, True), (band, False), (line, False)):
             with self.subTest(settings=settings):
                 if settings is not None:
                     (self.cfg / "settings.json").write_text(json.dumps(settings))
                 self.hook("prompt")
                 self.ok("set", "a=30m")
-                self.assertIsNotNone(self.message())
+                self.assertEqual(self.message() is not None, chat, "at the start")
                 self.later(3600)
-                self.assertEqual(self.message() is not None, repeats)
+                self.assertEqual(self.message() is not None, chat, "after the interval")
                 self.ok("done")
-                self.assertTrue(self.message().startswith(finished(1, "")))
+                self.assertEqual(self.message() is not None, chat, "at the end")
+
+    def test_a_surface_keeps_the_notes_to_claude(self):
+        (self.cfg / "settings.json").write_text(json.dumps({"enabledPlugins": {"ccrew-progress@ccrew": True}}))
+        self.hook("prompt")
+        self.ok("set", "a=1m")
+        self.later(121)
+        self.assertIn("step 1 runs over twice", self.context())
 
 
 class WrapTests(InstalledSandbox):
@@ -1572,10 +1606,11 @@ class WrapTests(InstalledSandbox):
 
 class HelpTests(Sandbox):
     def test_help_lists_every_form_for_the_command_and_for_each_verb(self):
-        for argv in (("--help",), ("-h",), ("view", "--help"), ("every", "-h")):
+        for argv in (("--help",), ("-h",), ("view", "--help"), ("every", "-h"), ("note", "--help")):
             with self.subTest(argv=argv):
                 out = self.ok(*argv)
-                for form in ("set [--head", "after N M", "view [band|table --local|--global]", "every [30s|1m|5m|45|on|off"):
+                for form in ("set [--head", "after N M", "view [band|table --local|--global]", "every [30s|1m|5m|45|on|off",
+                             "note [on|off --local|--global]", "settings [--session ID] [--json]"):
                     self.assertIn(form, out)
                 self.assertNotIn("State:", out)
         self.assertFalse(self.state_file.exists())
@@ -1616,6 +1651,87 @@ class EveryTests(Sandbox):
 
     def test_format_interval(self):
         self.assertEqual([todo.format_interval(s) for s in (10, 60, 90, 300, 3600)], ["10s", "1m", "90s", "5m", "1h"])
+
+
+class DefaultViewTests(Sandbox):
+    STORED_VIEW = None
+
+    def test_the_table_is_the_default_everywhere(self):
+        self.assertEqual(self.ok("view"), "Progress view: table (default)")
+        self.assertEqual(core.new_state()["view"], "table")
+        self.ok("set", "a=1m")
+        self.assertEqual(self.state()["view"], "table")
+        self.assertTrue(self.ok().startswith(TABLE_HEAD))
+        self.assertEqual(json.loads(self.ok("rows", "--json"))["view"], "table")
+
+    def test_the_band_view_is_still_chosen_and_an_invalid_stored_value_is_the_table(self):
+        self.ok("set", "a=1m")
+        self.ok("view", "band", "--local")
+        self.assertEqual(json.loads(self.ok("rows", "--json"))["view"], "band")
+        (self.cfg / "claude-crew" / "prefs.json").write_text(json.dumps({"todo_view": "grid"}))
+        self.assertEqual(json.loads(self.ok("rows", "--json"))["view"], "table")
+
+
+class NoteTests(Sandbox):
+    def test_on_by_default_local_over_global_and_the_list_stays(self):
+        self.assertEqual(self.ok("note"), "Progress sentence: on (default)")
+        self.assertEqual(json.loads(self.ok("note", "--json")), {"value": "on", "source": "default"})
+        self.ok("set", "a=1m")
+        before = self.state_file.read_text()
+        self.assertEqual(self.ok("note", "off", "--local"), "Progress sentence: off, for this project.")
+        self.assertIn("This project still uses its own setting: off.", self.ok("note", "on", "--global"))
+        self.assertEqual(self.ok("note"), "Progress sentence: off (this project)")
+        self.assertEqual(json.loads(self.ok("note", "--json")), {"value": "off", "source": "local"})
+        self.assertEqual(self.state_file.read_text(), before)
+        self.assertFalse((self.cfg / "settings.json").exists())
+
+    def test_it_takes_on_or_off_and_a_scope_and_no_session(self):
+        for argv in (("note", "yes", "--global"), ("note", "On", "--global"), ("note", "", "--global"), ("note", "off"),
+                     ("note", "off", "--local", "--global"), ("note", "--local"), ("note", "on", "off", "--global")):
+            with self.subTest(argv=argv):
+                self.fails(2, *argv)
+        self.assertEqual(self.ok("note"), "Progress sentence: on (default)")
+        self.ok("note", "off", "--global", CLAUDE_CODE_SESSION_ID="")
+
+
+class SettingsTests(Sandbox):
+    def settings(self, *argv, **env) -> dict:
+        out = self.ok("settings", "--json", *argv, **env)
+        self.assertNotIn("\n", out)
+        return json.loads(out)
+
+    def switch_off(self, name: str) -> None:
+        (self.cfg / "claude-crew" / name).write_text(json.dumps({"state": "off"}))
+
+    def test_the_defaults_without_a_list_or_a_session(self):
+        self.assertEqual(self.settings(), {"every": 60, "note": True})
+        self.assertEqual(self.settings(CLAUDE_CODE_SESSION_ID=""), {"every": 60, "note": True})
+        self.assertEqual(self.settings("--session", "../x"), {"every": 60, "note": True})
+        self.assertFalse(self.cache.exists())
+
+    def test_stored_values_and_local_over_global(self):
+        self.ok("every", "5m", "--global")
+        self.ok("note", "off", "--global")
+        self.assertEqual(self.settings(), {"every": 300, "note": False})
+        self.ok("every", "off", "--local")
+        self.ok("note", "on", "--local")
+        self.assertEqual(self.settings(), {"every": 0, "note": True})
+
+    def test_invalid_stored_values_give_the_defaults(self):
+        (self.cfg / "claude-crew" / "prefs.json").write_text(json.dumps({"todo_every": 5, "todo_note": False}))
+        self.assertEqual(self.settings(), {"every": 60, "note": True})
+
+    def test_every_is_0_while_the_crew_is_off_for_the_project_or_the_session(self):
+        self.switch_off("crewoff-other.json")
+        self.assertEqual(self.settings()["every"], 60)
+        self.assertEqual(self.settings("--session", "other"), {"every": 0, "note": True})
+        self.assertEqual(self.settings(CLAUDE_CODE_SESSION_ID="other")["every"], 0)
+        self.switch_off("crewoff.json")
+        self.assertEqual(self.settings(), {"every": 0, "note": True})
+
+    def test_an_error_prints_nothing_and_exits_0(self):
+        with mock.patch.object(prefs, "resolve", side_effect=RuntimeError("x")):
+            self.assertEqual(self.run_todo("settings", "--json"), (0, "", ""))
 
 
 if __name__ == "__main__":

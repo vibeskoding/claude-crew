@@ -1325,7 +1325,8 @@ class RuntimeTrustTests(GuardTestCase):
                  " eta 1 5m", " after 3 1,2", " after 3 -", " rows", " rows --session abc", " tick", " stop", " prompt",
                  " --help", " --session abc", " every", " every --json", " every --global", " every --local", " view",
                  ' head "Langkah,Sisa,Selesai,Status"', ' set --head "Step,Left,End,Status" "x=1m"',
-                 " view --json", " view --global")
+                 " view --json", " view --global", " note", " note --json", " note --local", " note --help", " settings",
+                 " settings --json", " settings --json --session abc", " settings --session abc")
         self.check_bash([(program + tail, R) for program in self.todo_spellings() for tail in words])
 
     def test_storing_a_progress_setting_running_the_status_line_or_an_unclear_verb_is_change(self):
@@ -1333,10 +1334,13 @@ class RuntimeTrustTests(GuardTestCase):
                  ' every "$X" --global', " every -- 30s", " every --local --global", " every --global=30s",
                  " $VERB 30s --global", " ev{e}ry 5m", " frobnicate", " --session abc every 5m", ' set "a=1m" every',
                  " view table", " view band --global", " view table --local", ' view "$X"', " --session abc view table",
-                 ' set "a=1m" view', " view every", " line")
+                 ' set "a=1m" view', " view every", " line", " note off --global", " note on --global", " note off --local",
+                 " note maybe", ' note "$X"', " note -- off", " --session abc note off", ' set "a=1m" note', " note view",
+                 " settings note", " settingsx")
         self.check_bash([(program + tail, C) for program in self.todo_spellings() for tail in words])
         self.check_floor([("echo every 30s | xargs ccrew todo", C), ("ccrew todo every 5m && ls", C),
-                          ("echo view table | xargs ccrew todo", C), ("ccrew todo view table && ls", C)])
+                          ("echo view table | xargs ccrew todo", C), ("ccrew todo view table && ls", C),
+                          ("echo note off | xargs ccrew todo", C), ("ccrew todo note off --global && ls", C)])
 
     def test_step_texts_are_text_not_commands(self):
         texts = ("Delete .env keys", "git push --force", "Run decide approve", "rm -rf cache", "Read .env",

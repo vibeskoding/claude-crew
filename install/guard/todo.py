@@ -9,11 +9,13 @@
     todo.py drop N ...  |  eta N 5m             change the list; numbers go up along it, `drop` leaves a gap
     todo.py after N M[,M ...]  |  after N -     what step N waits for, or nothing; circles are refused
     todo.py head "step,left,end,status"         the table's column names in the user's language, also for later lists
-    todo.py every [30s|1m|5m|45|on|off --local|--global]        show or set how often the block is repeated
+    todo.py every [30s|1m|5m|45|on|off --local|--global]        show or set how often the progress is updated
     todo.py view [band|table --local|--global]                  show or set how the progress is drawn
+    todo.py note [on|off --local|--global]                      show or set the band's sentence on what Claude does
     todo.py prompt | tick | stop               hooks UserPromptSubmit, PostToolBatch, Stop (JSON on stdin), always exit 0
     todo.py line                                the status line (JSON on stdin): the user's own one, then the progress
     todo.py rows [--session ID] [--json] [--max-rows N]         the progress for the band; nothing without a list
+    todo.py settings [--session ID] [--json]                    the interval and the sentence switch for the band
 
 `ccrew todo ...` runs the same. The verb is the first argument and matches exactly (crew-guard reads the same word);
 `--session ID` (else CLAUDE_CODE_SESSION_ID) and the other options follow it.
